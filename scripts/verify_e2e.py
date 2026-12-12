@@ -71,6 +71,8 @@ def main() -> None:
 
     assert client.get("/").status_code == 200
     assert client.get("/scan").status_code == 200
+    r_fav = client.get("/favicon.svg")
+    assert r_fav.status_code == 200 and "<svg" in r_fav.text
 
     print(
         f"ALL PRODUCT CHECKS PASSED! "

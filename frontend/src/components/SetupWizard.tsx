@@ -25,6 +25,7 @@ import {
   StockSummary,
   WarehouseLocation,
 } from '../types';
+import { MycoSlotLogo } from './MycoSlotLogo';
 
 interface Props {
   initialGrid: string[][];
@@ -426,14 +427,14 @@ export const SetupWizard: React.FC<Props> = ({
       <div className="relative z-10 min-h-screen flex flex-col items-center justify-center p-4 sm:p-6">
         {/* Top Brand + Simple Step Indicator */}
         <div className="w-full max-w-4xl mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500 text-zinc-950 font-black text-base shadow-lg shadow-emerald-500/30">
-              M
-            </div>
+          <div className="flex items-center gap-3">
+            <MycoSlotLogo size={40} className="drop-shadow-[0_6px_18px_rgba(16,185,129,0.32)]" />
             <div>
-              <div className="text-sm font-bold tracking-tight text-white">MycoSlot Setup</div>
-              <div className="text-[11px] text-emerald-300/80">
-                Step {step} of 5 • {STEPS[step - 1].title}
+              <div className="text-base font-extrabold tracking-tight text-white leading-tight">
+                Myco<span className="text-emerald-400">Slot</span>
+              </div>
+              <div className="text-[11px] font-medium text-emerald-300/85">
+                Step {step} of 5 &bull; {STEPS[step - 1].title}
               </div>
             </div>
           </div>
@@ -473,7 +474,10 @@ export const SetupWizard: React.FC<Props> = ({
         </div>
 
         {/* Centered Glassmorphic Slide Card */}
-        <div className="w-full max-w-4xl rounded-2xl border border-white/15 bg-zinc-950/75 backdrop-blur-xl p-6 sm:p-8 shadow-2xl space-y-6">
+        <div
+          key={step}
+          className="page-enter w-full max-w-4xl rounded-2xl border border-white/15 bg-zinc-950/75 backdrop-blur-2xl p-6 sm:p-8 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.65)] ring-1 ring-inset ring-white/5 space-y-6"
+        >
           {/* SLIDE 1: YOUR WAREHOUSE */}
           {step === 1 && (
             <div className="space-y-6">

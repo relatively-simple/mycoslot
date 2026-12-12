@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { ArrowLeft, Camera, CheckCircle2, PackageMinus, PackagePlus, ShieldAlert } from 'lucide-react';
 import { ScanEvent } from '../types';
+import { MycoSlotLogo } from './MycoSlotLogo';
 
 export const MobileScannerPage: React.FC = () => {
   const [action, setAction] = useState<'RECEIVE' | 'DISPATCH'>('DISPATCH');
@@ -111,9 +112,14 @@ export const MobileScannerPage: React.FC = () => {
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-zinc-950 text-zinc-100 px-3 py-4 sm:px-4 max-w-md mx-auto space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
-        <div className="min-w-0">
-          <h1 className="text-base font-bold truncate">MycoSlot Floor Scanner</h1>
-          <p className="text-xs text-zinc-400">Live Camera QR Stock Sync</p>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <MycoSlotLogo size={32} />
+          <div className="min-w-0">
+            <h1 className="text-base font-extrabold tracking-tight truncate">
+              Myco<span className="text-emerald-400">Slot</span> Scanner
+            </h1>
+            <p className="text-xs text-zinc-400">Live Camera QR Stock Sync</p>
+          </div>
         </div>
         <a
           href="/"

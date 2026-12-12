@@ -516,6 +516,11 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
 def serve_spa(full_path: str) -> Any:
     if full_path.startswith("api/"):
         raise HTTPException(status_code=404, detail="API endpoint not found")
+    # Serve root-level built static assets (e.g. favicon.svg) directly
+    if full_path and "/" not in full_path and "\\" not in full_path:
+        static_candidate = FRONTEND_DIST / full_path
+        if static_candidate.is_file():
+            return FileResponse(str(static_candidate))
     index_file = FRONTEND_DIST / "index.html"
     if index_file.exists():
         return FileResponse(

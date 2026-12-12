@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { DataAndWeatherPanel } from './components/DataAndWeatherPanel';
 import { FloorLayoutAndTripsMap } from './components/FloorLayoutAndTripsMap';
+import { MycoSlotLogo } from './components/MycoSlotLogo';
 import { PhoneConnectModal } from './components/PhoneConnectModal';
 import { RecommendationsDrawer } from './components/RecommendationsDrawer';
 import { SetupWizard } from './components/SetupWizard';
@@ -302,20 +303,18 @@ export function App() {
 
   return (
     <>
-      <div className="min-h-screen w-full overflow-x-hidden flex flex-col lg:flex-row bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors">
+      <div className="min-h-screen w-full overflow-x-hidden flex flex-col lg:flex-row bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors">
       {/* Clean Left Sidebar */}
-      <aside className="no-print lg:w-60 lg:shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 flex lg:flex-col justify-between p-3 lg:p-4 gap-3">
+      <aside className="no-print lg:w-60 lg:shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-950 flex lg:flex-col justify-between p-3 lg:p-4 gap-3">
         <div className="flex lg:flex-col items-center lg:items-stretch gap-3 lg:gap-5 w-full">
           {/* Brand */}
           <div className="flex items-center gap-2.5 px-1 shrink-0">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white font-black text-sm">
-              M
-            </div>
+            <MycoSlotLogo size={34} className="drop-shadow-sm" />
             <div className="hidden sm:block">
-              <h1 className="text-sm font-bold tracking-tight text-zinc-900 dark:text-zinc-100 leading-none">
-                MycoSlot
+              <h1 className="text-[15px] font-extrabold tracking-tight text-zinc-900 dark:text-white leading-none">
+                Myco<span className="text-emerald-600 dark:text-emerald-400">Slot</span>
               </h1>
-              <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5 truncate max-w-[140px]">
+              <p className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 mt-0.5 truncate max-w-[140px]">
                 {plan?.layout_grid?.name || 'Smart Warehouse'}
               </p>
             </div>
@@ -506,18 +505,39 @@ export function App() {
         </header>
 
         <main className="mx-auto w-full min-w-0 max-w-6xl px-4 py-5 sm:px-6 space-y-5 overflow-x-hidden">
+          {/* Branded Print-Only Shift Sheet Header */}
+          <div className="hidden print:flex items-center justify-between border-b border-zinc-300 pb-3 mb-4">
+            <div className="flex items-center gap-2.5">
+              <MycoSlotLogo size={32} />
+              <div>
+                <div className="text-base font-extrabold tracking-tight text-zinc-900">
+                  Myco<span className="text-emerald-600">Slot</span> Shift Plan
+                </div>
+                <div className="text-xs text-zinc-600">
+                  {plan?.layout_grid?.name || 'Smart Warehouse'} &bull; Shift {plan?.shift_id}
+                </div>
+              </div>
+            </div>
+            <div className="text-right text-[11px] font-mono text-zinc-600">
+              Printed {new Date().toLocaleDateString()}
+            </div>
+          </div>
+
           {loading && !plan ? (
-            <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-12 text-center text-sm text-zinc-500">
-              Loading your warehouse workspace...
+            <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-12 flex flex-col items-center justify-center gap-3 shadow-sm">
+              <MycoSlotLogo size={42} className="animate-pulse" />
+              <div className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
+                Loading your warehouse workspace...
+              </div>
             </div>
           ) : (
             plan && (
-              <>
+              <div key={activePage} className="page-enter">
                 {/* PAGE 1: FLOOR MAP */}
                 {activePage === 'floor' && (
                   <div className="space-y-5">
                     {/* Compact 4-Cell KPIs */}
-                    <section className="no-print grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-200 dark:bg-zinc-800 lg:grid-cols-4">
+                    <section className="no-print grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-zinc-200 dark:bg-zinc-800 shadow-sm lg:grid-cols-4">
                       <div className="bg-white dark:bg-zinc-900 p-3.5">
                         <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                           Shelf Updates
@@ -782,7 +802,7 @@ export function App() {
                     )}
                   </div>
                 )}
-              </>
+              </div>
             )
           )}
         </main>

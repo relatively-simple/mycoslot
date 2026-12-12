@@ -55,7 +55,7 @@ export const DataAndWeatherPanel: React.FC<Props> = ({
   return (
     <section className="no-print grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Left: 14-Day Weather Horizon & Persistence Gate */}
-      <div className="lg:col-span-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+      <div className="lg:col-span-6 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <CloudRain className="h-4 w-4 text-sky-500" />

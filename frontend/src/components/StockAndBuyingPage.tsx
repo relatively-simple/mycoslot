@@ -61,7 +61,7 @@ export const StockAndBuyingPage: React.FC<Props> = ({
   return (
     <div className="space-y-5">
       {/* Top Action Strip + AI Executive Summary */}
-      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1 max-w-2xl">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
             <Sparkles className="h-3.5 w-3.5" />
@@ -167,7 +167,7 @@ export const StockAndBuyingPage: React.FC<Props> = ({
       )}
 
       {/* Dedicated Demand-Based Purchasing Plan (Exact Boxes & Cases to Buy) */}
-      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-3.5">
+      <div className="rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-5 space-y-3.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-800 dark:text-zinc-100 flex items-center gap-2">
@@ -328,7 +328,7 @@ export const StockAndBuyingPage: React.FC<Props> = ({
       </div>
 
       {/* Live Fast-Selling Products & Expected Stock to Buy */}
-      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5">
+      <div className="rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-200 flex items-center gap-2">
@@ -415,7 +415,7 @@ export const StockAndBuyingPage: React.FC<Props> = ({
 
       {/* Supplier Purchase Orders & Perishable FEFO Rescue */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-2.5">
+        <div className="rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-4 space-y-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-200">
             <ShoppingCart className="h-4 w-4 text-emerald-500" />
             Supplier Restock Orders ({plan.stocking_and_fefo.supplier_po_alerts.length})
@@ -436,7 +436,7 @@ export const StockAndBuyingPage: React.FC<Props> = ({
           ))}
         </div>
 
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-2.5">
+        <div className="rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-4 space-y-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-200">
             <Snowflake className="h-4 w-4 text-sky-500" />
             Expiring Stock Dispatch First ({plan.stocking_and_fefo.fefo_rescue_alerts.length})

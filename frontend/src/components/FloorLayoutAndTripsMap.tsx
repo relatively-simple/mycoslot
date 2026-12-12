@@ -34,7 +34,7 @@ export const FloorLayoutAndTripsMap: React.FC<Props> = ({
   const shelfSummary = shelf_model?.summary;
 
   return (
-    <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+    <section className="rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-sm dark:shadow-none p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Layers className="h-4 w-4 text-emerald-500" />

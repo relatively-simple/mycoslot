@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="2" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#064e3b" />
+      <stop offset="55%" stop-color="#022c22" />
+      <stop offset="100%" stop-color="#082f49" />
+    </linearGradient>
+    <linearGradient id="strokeGrad" x1="7" y1="6" x2="33" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="55%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#22d3ee" />
+    </linearGradient>
+    <linearGradient id="nodeGlow" x1="12" y1="12" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ee7b7" />
+      <stop offset="100%" stop-color="#22d3ee" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded emblem plate -->
+  <rect x="1.5" y="1.5" width="37" height="37" rx="10" fill="url(#bgGrad)" stroke="url(#strokeGrad)" stroke-width="1.5" />
+
+  <!-- Isometric warehouse cube outline -->
+  <path
+    d="M20 7.2L30.8 13.4V26.6L20 32.8L9.2 26.6V13.4L20 7.2Z"
+    fill="#10b981"
+    fill-opacity="0.08"
+    stroke="url(#strokeGrad)"
+    stroke-width="1.75"
+    stroke-linejoin="round"
+  />
+
+  <!-- Inner isometric rack / routing pathways -->
+  <path
+    d="M20 20L9.2 13.4M20 20L30.8 13.4M20 20V32.8"
+    stroke="url(#strokeGrad)"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-opacity="0.88"
+  />
+
+  <!-- Subtle mycelium branch links connecting outer bay shelves -->
+  <path
+    d="M14.6 16.7L20 12.6L25.4 16.7"
+    stroke="#6ee7b7"
+    stroke-width="1.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    stroke-opacity="0.7"
+  />
+
+  <!-- Outer routing nodes -->
+  <circle cx="20" cy="7.2" r="2.1" fill="#34d399" />
+  <circle cx="9.2" cy="13.4" r="1.9" fill="#34d399" />
+  <circle cx="30.8" cy="13.4" r="1.9" fill="#22d3ee" />
+  <circle cx="9.2" cy="26.6" r="1.8" fill="#10b981" />
+  <circle cx="30.8" cy="26.6" r="1.8" fill="#22d3ee" />
+  <circle cx="20" cy="32.8" r="2.1" fill="#22d3ee" />
+
+  <!-- Central mycelium core hub -->
+  <circle cx="20" cy="20" r="3.4" fill="url(#nodeGlow)" />
+  <circle cx="20" cy="20" r="1.35" fill="#022c22" />
+</svg>
