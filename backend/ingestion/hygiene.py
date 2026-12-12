@@ -311,3 +311,119 @@ def parse_and_audit_csv(
         c_error_by_sku=c_error_by_sku,
         normalized_rows=normalized_rows,
     )
+
+
+def is_annual_flow_csv(csv_bytes: bytes) -> bool:
+    """Detect whether an uploaded CSV is a multi-day historical Stock & Sales Flow file."""
+    try:
+        first_line = csv_bytes.decode("utf-8-sig", errors="replace").splitlines()[0].lower()
+    except Exception:
+        return False
+    cols = {c.strip().replace(" ", "_") for c in first_line.split(",")}
+    has_date = "date" in cols or "day" in cols
+    has_flow = bool(cols & {"units_sold", "sold", "sales", "daily_sales", "outflow"})
+    return has_date and has_flow
+
+
+def parse_annual_flow_csv(csv_bytes: bytes, filename: str = "annual_flow.csv") -> dict[str, Any]:
+    """Analyze a multi-day (e.g., 365-day) warehouse stock & sales flow CSV into SKU demand profiles."""
+    text = csv_bytes.decode("utf-8-sig", errors="replace")
+    raw_df = pd.read_csv(io.StringIO(text))
+    raw_df.columns = [str(c).strip().lower().replace(" ", "_") for c in raw_df.columns]
+
+    date_col = "date" if "date" in raw_df.columns else "day"
+    sold_col = next((c for c in ["units_sold", "sold", "sales", "daily_sales", "outflow"] if c in raw_df.columns), "units_sold")
+    stock_col = next((c for c in ["closing_stock", "stock_qty", "stock", "on_hand", "balance"] if c in raw_df.columns), None)
+    fam_col = next((c for c in ["category", "family", "dept"] if c in raw_df.columns), None)
+    temp_col = next((c for c in ["storage_type", "temp_zone", "temperature"] if c in raw_df.columns), None)
+    pack_col = next((c for c in ["unit_pack", "case_pack", "pallet_case_pack", "box_size"] if c in raw_df.columns), None)
+    cost_lkr_col = next((c for c in ["unit_cost_lkr", "cost_lkr", "price_lkr"] if c in raw_df.columns), None)
+    cost_usd_col = next((c for c in ["unit_value_usd", "unit_cost", "price"] if c in raw_df.columns), None)
+    lead_col = next((c for c in ["lead_time_days", "lead_time"] if c in raw_df.columns), None)
+    exp_col = next((c for c in ["days_to_expiry", "exp_days", "shelf_life_days"] if c in raw_df.columns), None)
+    id_col = next((c for c in ["sku_id", "sku", "item_code", "code"] if c in raw_df.columns), "sku_id")
+    name_col = next((c for c in ["sku_name", "name", "product_name", "description"] if c in raw_df.columns), "sku_name")
+
+    raw_df[date_col] = pd.to_datetime(raw_df[date_col], errors="coerce")
+    raw_df = raw_df.dropna(subset=[date_col]).sort_values([id_col, date_col]).reset_index(drop=True)
+    raw_df[sold_col] = pd.to_numeric(raw_df[sold_col], errors="coerce").fillna(0.0).clip(lower=0.0)
+    if stock_col:
+        raw_df[stock_col] = pd.to_numeric(raw_df[stock_col], errors="coerce").fillna(0.0).clip(lower=0.0)
+
+    items_out: list[dict[str, Any]] = []
+    categories_seen: set[str] = set()
+    total_annual_sold = int(round(float(raw_df[sold_col].sum())))
+    unique_dates = raw_df[date_col].dt.strftime("%Y-%m-%d").unique()
+    min_date = str(min(unique_dates)) if len(unique_dates) else ""
+    max_date = str(max(unique_dates)) if len(unique_dates) else ""
+
+    for idx, (sku_id_val, grp) in enumerate(raw_df.groupby(id_col, sort=False)):
+        sku_id = str(sku_id_val).strip() or f"FLOW-{idx + 1:03d}"
+        last_row = grp.iloc[-1]
+        sku_name = str(last_row.get(name_col, sku_id)).strip() or sku_id
+        fam = str(last_row.get(fam_col, "DRY_RATIONS")).strip().upper() if fam_col else "DRY_RATIONS"
+        categories_seen.add(fam)
+
+        raw_temp = str(last_row.get(temp_col, "AMBIENT")).strip().upper() if temp_col else "AMBIENT"
+        temp_zone = "CHILLED" if raw_temp in {"CHILLED", "COLD", "FROZEN", "REFRIGERATED"} else "AMBIENT"
+
+        sold_series = grp[sold_col]
+        ann_avg = float(sold_series.mean())
+        t30_avg = float(sold_series.tail(30).mean())
+        t7_avg = float(sold_series.tail(7).mean())
+        blended_daily = max(0.5, round(0.50 * t30_avg + 0.30 * t7_avg + 0.20 * ann_avg, 2))
+
+        closing_stock = int(round(float(last_row[stock_col]))) if stock_col else int(round(blended_daily * 6))
+        raw_pack = pd.to_numeric(last_row.get(pack_col, 12), errors="coerce") if pack_col else 12
+        unit_pack = max(1, int(round(12 if pd.isna(raw_pack) else float(raw_pack))))
+        raw_lead = pd.to_numeric(last_row.get(lead_col, 3), errors="coerce") if lead_col else 3
+        lead_days = max(1, int(round(3 if pd.isna(raw_lead) else float(raw_lead))))
+        raw_exp = pd.to_numeric(last_row.get(exp_col, np.nan), errors="coerce") if exp_col else np.nan
+        days_exp = None if pd.isna(raw_exp) else max(1, int(round(float(raw_exp))))
+
+        if cost_lkr_col and pd.notna(pd.to_numeric(last_row.get(cost_lkr_col), errors="coerce")):
+            unit_val_usd = round(float(pd.to_numeric(last_row.get(cost_lkr_col))) / 300.0, 2)
+        elif cost_usd_col and pd.notna(pd.to_numeric(last_row.get(cost_usd_col), errors="coerce")):
+            unit_val_usd = round(float(pd.to_numeric(last_row.get(cost_usd_col))), 2)
+        else:
+            unit_val_usd = 2.5
+
+        zone = "COLD_PERISHABLE" if temp_zone == "CHILLED" else ("STATIC_FAST_A" if blended_daily >= 35.0 else "STATIC_BC_CORE")
+        aisle_id = 0 if zone != "STATIC_BC_CORE" else ((idx % 8) + 1)
+        bin_id = f"COLD-{(idx % 12) + 1:02d}" if temp_zone == "CHILLED" else (f"FAST-{(idx % 16) + 1:02d}" if zone == "STATIC_FAST_A" else f"A{aisle_id:02d}-R{(idx % 20) + 1:02d}-L1")
+        x_coord = 20.0 if zone != "STATIC_BC_CORE" else min(94.0, 42.0 + aisle_id * 6.5)
+        y_coord = 60.0 if temp_zone == "CHILLED" else (32.0 if zone == "STATIC_FAST_A" else 14.0 + (idx % 10) * 5.5)
+
+        items_out.append(
+            {
+                "sku_id": sku_id,
+                "sku_name": sku_name,
+                "family": fam,
+                "zone": zone,
+                "temp_zone": temp_zone,
+                "aisle_id": aisle_id,
+                "bin_id": bin_id,
+                "x": round(x_coord, 2),
+                "y": round(y_coord, 2),
+                "stock_qty": closing_stock,
+                "pallet_case_pack": unit_pack,
+                "days_to_expiry": days_exp,
+                "base_daily_demand": blended_daily,
+                "scan_error_rate": 0.012,
+                "unit_value_usd": unit_val_usd,
+                "lead_time_days": lead_days,
+            }
+        )
+
+    return {
+        "items": items_out,
+        "flow_summary": {
+            "filename": filename,
+            "total_rows": int(len(raw_df)),
+            "days_analyzed": int(len(unique_dates)),
+            "unique_skus": len(items_out),
+            "categories_covered": len(categories_seen),
+            "total_annual_units_sold": total_annual_sold,
+            "date_range": f"{min_date} to {max_date}" if min_date else "Full Year",
+        },
+    }

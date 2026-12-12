@@ -710,6 +710,58 @@ def overlay_csv_into_db(rows: list[dict[str, Any]]) -> None:
         conn.close()
 
 
+def replace_inventory_with_flow_items(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Replace SQLite inventory_items with analyzed SKUs from an uploaded Annual Stock Flow CSV."""
+    init_db()
+    if not items:
+        return get_inventory_summary()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn = _get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM inventory_items")
+        cur.execute("DELETE FROM scan_events")
+        records = [
+            (
+                r["sku_id"],
+                r["sku_name"],
+                r["family"],
+                r["zone"],
+                r["temp_zone"],
+                int(r["aisle_id"]),
+                r["bin_id"],
+                float(r["x"]),
+                float(r["y"]),
+                int(r["stock_qty"]),
+                max(1, int(r.get("pallet_case_pack", 12))),
+                r.get("days_to_expiry"),
+                float(r["base_daily_demand"]),
+                0,
+                0,
+                float(r.get("scan_error_rate", 0.012)),
+                float(r.get("unit_value_usd", 2.5)),
+                max(1, int(r.get("lead_time_days", 3))),
+                now_iso,
+            )
+            for r in items
+        ]
+        cur.executemany(
+            """
+            INSERT INTO inventory_items (
+                sku_id, sku_name, family, zone, temp_zone, aisle_id, bin_id,
+                x, y, stock_qty, pallet_case_pack, days_to_expiry,
+                base_daily_demand, scanned_out_today, scanned_in_today,
+                scan_error_rate, unit_value_usd, lead_time_days, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            records,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_inventory_summary()
+
+
 def reset_inventory_from_parquet() -> None:
     """Restore SQLite inventory table cleanly from base sku_catalog.parquet."""
     init_db()

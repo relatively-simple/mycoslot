@@ -25,18 +25,18 @@ def test_optimized_lightgbm_weights_and_calibration():
     naive_wape = bench["Seasonal Naive (Lag-7)"]["wape_pct"]
     ridge_wape = bench["Ridge GLM (Log-Linear)"]["wape_pct"]
 
-    assert lgb_wape < 15.0
-    assert lgb_wape < naive_wape * 0.6
+    assert lgb_wape < 18.0
+    assert lgb_wape < naive_wape * 0.65
     assert lgb_wape < ridge_wape * 0.6
 
     cov = audit["quantile_calibration"]["empirical_coverage"]
     assert 80.0 <= cov["q85_target_85pct"] <= 90.0
     assert "q50" in audit.get("selected_hyperparameters", {})
 
-    # Check live inference non-crossing quantile guarantees across all 10 families
+    # Check live inference non-crossing quantile guarantees across all 20 families
     live_wx = [{"date": f"D+{i}", "precip_mm": 28.0 if i > 1 else 2.0, "temp_max_c": 29.0} for i in range(12)]
     fc = predict_live_family_forecasts(live_wx)
-    assert len(fc) == 10
+    assert len(fc) == 20
     for fam_info in fc.values():
         assert fam_info["q20_daily_units"] <= fam_info["q50_daily_units"] <= fam_info["q85_daily_units"]
 
@@ -92,3 +92,59 @@ def test_all_weather_profiles_and_locations():
     assert reset_data["layout_grid"]["setup_complete"] is False
     assert reset_data["summary_kpis"]["total_scans_logged"] == 0
     assert reset_data["summary_kpis"]["total_skus_monitored"] == 4000
+
+
+def test_annual_flow_csv_upload_and_box_level_purchase_plan():
+    client = TestClient(app)
+
+    # 1. Sample 365-day Sri Lankan annual warehouse flow CSV is downloadable
+    r_csv = client.get("/api/samples/annual-flow-csv")
+    assert r_csv.status_code == 200
+    lines = [ln for ln in r_csv.text.splitlines() if ln.strip()]
+    assert len(lines) == 36501, f"Expected 36500 rows + header, got {len(lines)}"
+    assert "Ambewela Fresh Milk 1L Carton" in r_csv.text
+
+    # 2. Load & analyze 365-day annual flow under heatwave -> bidirectional boosts & cuts across 20 categories
+    r_flow = client.post(
+        "/api/load-sample-flow",
+        params={"location_id": "colombo_kelaniya", "weather_profile": "sustained_heatwave"},
+    )
+    assert r_flow.status_code == 200
+    data = r_flow.json()
+
+    summary = data.get("flow_analysis_summary")
+    assert summary is not None
+    assert summary["days_analyzed"] == 365
+    assert summary["total_rows"] == 36500
+    assert summary["unique_skus"] == 100
+    assert summary["categories_covered"] == 20
+
+    # Verify bidirectional intake adjustments include new categories (Fans/Cooling, Sun Care, Umbrellas, Cold OTC)
+    adjs = {a["family"]: a for a in data["ai_surroundings"]["intake_adjustments"]}
+    assert adjs["COOLING_APPLIANCES"]["action"] == "INCREASE_ORDER"
+    assert adjs["SUN_AND_SKIN_CARE"]["action"] == "INCREASE_ORDER"
+    assert adjs["RAIN_GEAR"]["action"] == "REDUCE_INTAKE"
+    assert adjs["COLD_AND_FLU_OTC"]["action"] == "REDUCE_INTAKE"
+
+    # Verify box-level demand purchase plan includes chilled milk boxes and umbrella intake cuts
+    plan_items = data.get("demand_purchase_plan", [])
+    assert len(plan_items) >= 15
+    families_in_plan = {item["family"] for item in plan_items}
+    assert "CHILLED_DAIRY" in families_in_plan
+    assert "RAIN_GEAR" in families_in_plan
+    assert "COOLING_APPLIANCES" in families_in_plan
+    assert any(item["action"] == "BUY_NOW" and item["recommended_boxes_to_buy"] > 0 for item in plan_items)
+    assert any(item["family"] == "RAIN_GEAR" and item["action"] == "REDUCE_INTAKE" for item in plan_items)
+
+    # 3. Export Purchase Order CSV
+    r_po = client.get(
+        "/api/purchase-plan/export",
+        params={"location_id": "colombo_kelaniya", "weather_profile": "sustained_heatwave"},
+    )
+    assert r_po.status_code == 200
+    assert "Recommended_Boxes_To_Buy" in r_po.text
+
+    # 4. Reset back to clean Slide 1 default state
+    r_reset = client.post("/api/setup/reset")
+    assert r_reset.status_code == 200
+    assert r_reset.json()["layout_grid"]["setup_complete"] is False

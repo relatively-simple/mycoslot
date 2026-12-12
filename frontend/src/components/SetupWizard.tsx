@@ -56,16 +56,26 @@ const STEPS = [
 ];
 
 const FAMILY_OPTIONS = [
-  { id: 'DRY_RATIONS', label: 'Rice & Dry Staples' },
-  { id: 'BOTTLED_WATER', label: 'Bottled Water' },
-  { id: 'COLD_BEVERAGES', label: 'Cold Beverages' },
-  { id: 'HOT_BEVERAGES', label: 'Tea & Coffee' },
-  { id: 'FESTIVE_BISCUITS', label: 'Biscuits & Snacks' },
-  { id: 'RAIN_GEAR', label: 'Umbrellas & Rain Gear' },
-  { id: 'MOSQUITO_CARE', label: 'Mosquito Coils & Care' },
-  { id: 'INSTANT_NOODLES', label: 'Noodles & Quick Meals' },
-  { id: 'CHILLED_DAIRY', label: 'Chilled Dairy' },
-  { id: 'FRESH_PRODUCE', label: 'Fresh Produce' },
+  { id: 'CHILLED_DAIRY', label: 'Fresh Milk, Curd & Dairy' },
+  { id: 'FRESH_PRODUCE', label: 'Fresh Produce & Greens' },
+  { id: 'FROZEN_MEATS_SEAFOOD', label: 'Frozen Meats & Ice Cream' },
+  { id: 'DRY_RATIONS', label: 'Rice, Lentils & Dry Staples' },
+  { id: 'COOKING_OILS_SPICES', label: 'Coconut Oil & Spices' },
+  { id: 'BOTTLED_WATER', label: 'Bottled Water & Electrolytes' },
+  { id: 'COLD_BEVERAGES', label: 'Chilled Drinks & Iced Tea' },
+  { id: 'HOT_BEVERAGES', label: 'Tea, Coffee & Hot Malt' },
+  { id: 'FESTIVE_BISCUITS', label: 'Biscuits & Confectionery' },
+  { id: 'INSTANT_NOODLES', label: 'Instant Noodles & Soups' },
+  { id: 'RAIN_GEAR', label: 'Umbrellas & Raincoats' },
+  { id: 'MOSQUITO_CARE', label: 'Mosquito Coils & Repellents' },
+  { id: 'COOLING_APPLIANCES', label: 'Fans & Cooling Appliances' },
+  { id: 'SUN_AND_SKIN_CARE', label: 'Sunscreen, Talcum & ORS' },
+  { id: 'COLD_AND_FLU_OTC', label: 'Samahan, Balms & Cold OTC' },
+  { id: 'SCHOOL_STATIONERY', label: 'School Books & Stationery' },
+  { id: 'LAUNDRY_AND_CLEANING', label: 'Detergents & Disinfectants' },
+  { id: 'BABY_CARE', label: 'Diapers & Infant Formula' },
+  { id: 'PERSONAL_HYGIENE', label: 'Soap, Shampoo & Hygiene' },
+  { id: 'PACKAGING_AND_HARDWARE', label: 'Emergency Torches & Tape' },
 ];
 
 const BRUSHES: Array<{ id: string; label: string; colorClass: string; desc: string }> = [
@@ -231,15 +241,21 @@ export const SetupWizard: React.FC<Props> = ({
     }
   }
 
-  async function handleLoadSampleStock(sampleName: string) {
+  async function handleLoadAnnualFlow() {
     setStockBusy(true);
     setStockNotice(null);
     try {
       const q = new URLSearchParams({ location_id: locationId });
-      const res = await fetch(`/api/load-sample-csv/${sampleName}?${q.toString()}`, { method: 'POST' });
+      const res = await fetch(`/api/load-sample-flow?${q.toString()}`, { method: 'POST' });
       if (res.ok) {
+        const d = await res.json();
         await refreshInventorySummary();
-        setStockNotice('Sample warehouse inventory loaded and analyzed.');
+        const fs = d.flow_analysis_summary;
+        setStockNotice(
+          fs
+            ? `Analyzed ${fs.days_analyzed} days (${fs.total_rows.toLocaleString()} daily flow rows across ${fs.unique_skus} products & ${fs.categories_covered} categories).`
+            : 'Loaded 365-day Sri Lankan warehouse stock flow.'
+        );
       }
     } finally {
       setStockBusy(false);
@@ -638,27 +654,50 @@ export const SetupWizard: React.FC<Props> = ({
 
               {stockMode === 'sample' && (
                 <div className="rounded-xl border border-white/10 bg-white/5 p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs text-zinc-300">
-                    Load realistic warehouse stock or reload fresh demo quantities at any time.
+                  <div className="text-xs text-zinc-300 space-y-0.5 max-w-md">
+                    <div className="font-semibold text-white">365-Day Annual Warehouse Flow (100 Products • 20 Categories)</div>
+                    <div className="text-zinc-400">
+                      Includes Milk boxes, Fans, Umbrellas, Samahan, School Books, Rice, Oils, Ice Cream, Diapers &amp; more across a full Sri Lankan year.
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={stockBusy}
-                    onClick={() => handleLoadSampleStock('messy_colombo_upload.csv')}
-                    className="rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
-                  >
-                    {stockBusy ? 'Loading...' : 'Load Sri Lankan Stock Sheet'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href="/api/samples/annual-flow-csv"
+                      download="sri_lanka_annual_warehouse_flow_2025.csv"
+                      className="rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10"
+                    >
+                      Download 365d CSV
+                    </a>
+                    <button
+                      type="button"
+                      disabled={stockBusy}
+                      onClick={handleLoadAnnualFlow}
+                      className="rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+                    >
+                      {stockBusy ? 'Analyzing 36,500 rows...' : 'Load & Analyze 365d Flow'}
+                    </button>
+                  </div>
                 </div>
               )}
 
               {stockMode === 'upload' && (
-                <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-white/20 bg-white/5 p-6 cursor-pointer hover:border-emerald-400 transition">
-                  <Upload className="h-6 w-6 text-emerald-400 mb-2" />
-                  <span className="text-sm font-medium text-white">Click to select your stock spreadsheet</span>
-                  <span className="text-xs text-zinc-400 mt-1">Columns like SKU, Name, Family, Stock Qty are cleaned automatically</span>
-                  <input type="file" accept=".csv" onChange={handleStockFileUpload} className="hidden" />
-                </label>
+                <div className="space-y-2.5">
+                  <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-white/20 bg-white/5 p-6 cursor-pointer hover:border-emerald-400 transition">
+                    <Upload className="h-6 w-6 text-emerald-400 mb-2" />
+                    <span className="text-sm font-medium text-white">Click to upload your yearly stock-flow or shift spreadsheet (.csv)</span>
+                    <span className="text-xs text-zinc-400 mt-1">Supports 365-day sales flow (date, sku_name, units_sold, closing_stock, unit_pack) or snapshot sheets</span>
+                    <input type="file" accept=".csv" onChange={handleStockFileUpload} className="hidden" />
+                  </label>
+                  <div className="text-right">
+                    <a
+                      href="/api/samples/annual-flow-csv"
+                      download="sri_lanka_annual_warehouse_flow_2025.csv"
+                      className="text-xs text-emerald-400 hover:underline"
+                    >
+                      Download sample 365-day template (.csv)
+                    </a>
+                  </div>
+                </div>
               )}
 
               {stockMode === 'manual' && (

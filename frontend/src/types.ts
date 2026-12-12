@@ -165,6 +165,37 @@ export interface StockSummary {
   }>;
 }
 
+export interface DemandPurchaseItem {
+  sku_id: string;
+  sku_name: string;
+  family: string;
+  category_label: string;
+  temp_zone: string;
+  units_per_box: number;
+  current_stock_units: number;
+  current_stock_boxes: number;
+  daily_sales_rate: number;
+  predicted_14d_units: number;
+  predicted_14d_boxes: number;
+  recommended_boxes_to_buy: number;
+  recommended_units_to_buy: number;
+  action: 'BUY_NOW' | 'REDUCE_INTAKE' | 'HOLD_OK';
+  surge_delta_pct: number;
+  estimated_cost_usd: number;
+  forecast_method: 'LIGHTGBM_ML' | 'ALGORITHMIC_EWMA';
+  driver_reason: string;
+}
+
+export interface FlowAnalysisSummary {
+  filename: string;
+  total_rows: number;
+  days_analyzed: number;
+  unique_skus: number;
+  categories_covered: number;
+  total_annual_units_sold: number;
+  date_range: string;
+}
+
 export interface ScanEvent {
   id: number;
   sku_id: string;
@@ -246,6 +277,7 @@ export interface WarehousePlanResponse {
   generated_at: string;
   shift_id: string;
   active_csv_filename: string | null;
+  flow_analysis_summary?: FlowAnalysisSummary | null;
   location: {
     location_id: string;
     location_name: string;
@@ -335,6 +367,7 @@ export interface WarehousePlanResponse {
   };
   ai_family_forecasts: FamilyForecast[];
   fast_selling_products: FastSellingProduct[];
+  demand_purchase_plan?: DemandPurchaseItem[];
   recent_scans: ScanEvent[];
   last_scan_id: number;
   layout_plan: {

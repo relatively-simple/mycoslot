@@ -1,36 +1,36 @@
 {
   "scales": {
-    "q20": 0.9932,
-    "q50": 0.9995,
-    "q85": 1.0153
+    "q20": 0.9637,
+    "q50": 0.9949,
+    "q85": 1.0123
   },
   "best_params": {
     "q20": {
       "num_leaves": 31,
       "learning_rate": 0.04,
       "min_child_samples": 12,
-      "reg_alpha": 0.2,
-      "reg_lambda": 1.0,
-      "best_iteration": 143,
-      "val_pinball_loss": 5.6652
+      "reg_alpha": 0.0,
+      "reg_lambda": 0.2,
+      "best_iteration": 206,
+      "val_pinball_loss": 5.1333
     },
     "q50": {
-      "num_leaves": 15,
+      "num_leaves": 23,
       "learning_rate": 0.06,
-      "min_child_samples": 8,
-      "reg_alpha": 0.2,
-      "reg_lambda": 1.0,
-      "best_iteration": 160,
-      "val_pinball_loss": 8.3675
+      "min_child_samples": 12,
+      "reg_alpha": 0.0,
+      "reg_lambda": 0.2,
+      "best_iteration": 142,
+      "val_pinball_loss": 7.561
     },
     "q85": {
       "num_leaves": 15,
       "learning_rate": 0.06,
       "min_child_samples": 12,
-      "reg_alpha": 0.0,
-      "reg_lambda": 0.2,
-      "best_iteration": 156,
-      "val_pinball_loss": 5.3479
+      "reg_alpha": 0.2,
+      "reg_lambda": 1.0,
+      "best_iteration": 172,
+      "val_pinball_loss": 5.2552
     }
   }
 }

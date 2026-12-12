@@ -50,9 +50,19 @@ FAMILY_CODES: dict[str, int] = {
     "COLD_BEVERAGES": 7,
     "CHILLED_DAIRY": 8,
     "FRESH_PRODUCE": 9,
+    "COOLING_APPLIANCES": 10,
+    "SUN_AND_SKIN_CARE": 11,
+    "COLD_AND_FLU_OTC": 12,
+    "SCHOOL_STATIONERY": 13,
+    "LAUNDRY_AND_CLEANING": 14,
+    "COOKING_OILS_SPICES": 15,
+    "FROZEN_MEATS_SEAFOOD": 16,
+    "BABY_CARE": 17,
+    "PERSONAL_HYGIENE": 18,
+    "PACKAGING_AND_HARDWARE": 19,
 }
 
-# Calm baseline daily family volume used as lag context for live 7-day inference
+# Calm baseline daily family volume used as lag context for live forward inference
 DEFAULT_FAMILY_LAGS: dict[str, dict[str, float]] = {
     "RAIN_GEAR": {"lag_1": 42.0, "lag_7": 40.0, "lag_14": 41.0, "roll_mean_7": 41.0, "roll_std_14": 4.2},
     "MOSQUITO_CARE": {"lag_1": 65.0, "lag_7": 64.0, "lag_14": 63.0, "roll_mean_7": 64.5, "roll_std_14": 5.5},
@@ -64,6 +74,16 @@ DEFAULT_FAMILY_LAGS: dict[str, dict[str, float]] = {
     "COLD_BEVERAGES": {"lag_1": 140.0, "lag_7": 138.0, "lag_14": 141.0, "roll_mean_7": 139.5, "roll_std_14": 9.8},
     "CHILLED_DAIRY": {"lag_1": 175.0, "lag_7": 172.0, "lag_14": 174.0, "roll_mean_7": 173.5, "roll_std_14": 10.5},
     "FRESH_PRODUCE": {"lag_1": 150.0, "lag_7": 148.0, "lag_14": 149.0, "roll_mean_7": 149.0, "roll_std_14": 9.2},
+    "COOLING_APPLIANCES": {"lag_1": 28.0, "lag_7": 27.0, "lag_14": 28.0, "roll_mean_7": 27.5, "roll_std_14": 3.4},
+    "SUN_AND_SKIN_CARE": {"lag_1": 54.0, "lag_7": 52.0, "lag_14": 53.0, "roll_mean_7": 53.0, "roll_std_14": 4.8},
+    "COLD_AND_FLU_OTC": {"lag_1": 62.0, "lag_7": 60.0, "lag_14": 61.0, "roll_mean_7": 61.0, "roll_std_14": 5.2},
+    "SCHOOL_STATIONERY": {"lag_1": 74.0, "lag_7": 72.0, "lag_14": 73.0, "roll_mean_7": 73.0, "roll_std_14": 6.4},
+    "LAUNDRY_AND_CLEANING": {"lag_1": 125.0, "lag_7": 122.0, "lag_14": 124.0, "roll_mean_7": 124.0, "roll_std_14": 8.8},
+    "COOKING_OILS_SPICES": {"lag_1": 190.0, "lag_7": 186.0, "lag_14": 188.0, "roll_mean_7": 188.0, "roll_std_14": 11.4},
+    "FROZEN_MEATS_SEAFOOD": {"lag_1": 118.0, "lag_7": 115.0, "lag_14": 116.0, "roll_mean_7": 116.5, "roll_std_14": 8.6},
+    "BABY_CARE": {"lag_1": 105.0, "lag_7": 103.0, "lag_14": 104.0, "roll_mean_7": 104.0, "roll_std_14": 6.2},
+    "PERSONAL_HYGIENE": {"lag_1": 165.0, "lag_7": 162.0, "lag_14": 164.0, "roll_mean_7": 163.5, "roll_std_14": 9.1},
+    "PACKAGING_AND_HARDWARE": {"lag_1": 48.0, "lag_7": 47.0, "lag_14": 48.0, "roll_mean_7": 47.5, "roll_std_14": 4.5},
 }
 
 
@@ -470,14 +490,17 @@ def predict_live_family_forecasts(
         extra_mult = 1.0
         sustained_future_days = 0
 
-        if fam in {"RAIN_GEAR", "MOSQUITO_CARE", "HOT_BEVERAGES", "INSTANT_NOODLES"}:
+        if fam in {"RAIN_GEAR", "MOSQUITO_CARE", "HOT_BEVERAGES", "INSTANT_NOODLES", "COLD_AND_FLU_OTC", "LAUNDRY_AND_CLEANING", "PACKAGING_AND_HARDWARE"}:
             if wet_days_fwd >= min_payback_days:
                 rain_lift = 1.0 + min(0.85, (avg_fwd_precip - 15.0) / 45.0)
+                if fam in {"COLD_AND_FLU_OTC", "PACKAGING_AND_HARDWARE"}:
+                    rain_lift = max(1.30, rain_lift * 0.92)
+                elif fam == "LAUNDRY_AND_CLEANING":
+                    rain_lift = max(1.22, rain_lift * 0.85)
                 extra_mult *= max(1.15, rain_lift)
                 sustained_future_days = max(sustained_future_days, wet_days_fwd)
-                weather_reason = f"Sustained {wet_days_fwd} wet days ahead ({avg_fwd_precip:.0f}mm/d) — stage proactively"
+                weather_reason = f"Sustained {wet_days_fwd} wet days ahead ({avg_fwd_precip:.0f}mm/d) — stage & stock proactively"
             elif regime_label == "TRANSIENT_1DAY_RAIN":
-                # Explicitly keep forward surge flat so transient 1-day rain does NOT trigger moves
                 q20_daily = base_daily * 0.90
                 q50_daily = base_daily * 1.04
                 q85_daily = base_daily * 1.15
@@ -487,26 +510,59 @@ def predict_live_family_forecasts(
                 extra_mult *= 0.48
                 sustained_future_days = max(sustained_future_days, max(4, hot_days_fwd))
                 weather_reason = f"Dry sunny stretch ahead ({avg_fwd_precip:.1f}mm/d) — decrease umbrella & rain-gear intake"
+            elif fam == "COLD_AND_FLU_OTC" and hot_days_fwd >= min_payback_days:
+                extra_mult *= 0.66
+                sustained_future_days = max(sustained_future_days, hot_days_fwd)
+                weather_reason = f"Sustained warm dry weather ({avg_fwd_temp:.1f}°C) — lower cold & flu restock"
             elif fam == "HOT_BEVERAGES" and hot_days_fwd >= min_payback_days:
                 extra_mult *= 0.75
                 sustained_future_days = max(sustained_future_days, hot_days_fwd)
                 weather_reason = f"Sustained hot weather ({avg_fwd_temp:.1f}°C) — lower hot beverage restock"
-
-        elif fam in {"BOTTLED_WATER", "COLD_BEVERAGES", "CHILLED_DAIRY", "FRESH_PRODUCE"}:
-            if hot_days_fwd >= min_payback_days:
-                extra_mult *= 1.35
+            elif fam == "PACKAGING_AND_HARDWARE" and hot_days_fwd >= min_payback_days:
+                extra_mult *= 0.80
                 sustained_future_days = max(sustained_future_days, hot_days_fwd)
-                weather_reason = f"Sustained {hot_days_fwd} hot days ({avg_fwd_temp:.1f}°C) ahead — hydration/cold surge"
+                weather_reason = "Clear dry forecast — reduce emergency storm torch & tarpaulin intake"
+
+        elif fam in {"BOTTLED_WATER", "COLD_BEVERAGES", "CHILLED_DAIRY", "FRESH_PRODUCE", "COOLING_APPLIANCES", "SUN_AND_SKIN_CARE", "FROZEN_MEATS_SEAFOOD"}:
+            if hot_days_fwd >= min_payback_days:
+                heat_mult = 1.52 if fam == "COOLING_APPLIANCES" else (1.46 if fam == "SUN_AND_SKIN_CARE" else 1.35)
+                extra_mult *= heat_mult
+                sustained_future_days = max(sustained_future_days, hot_days_fwd)
+                weather_reason = f"Sustained {hot_days_fwd} hot days ({avg_fwd_temp:.1f}°C) ahead — heat/cooling surge"
+            elif wet_days_fwd >= min_payback_days and fam in {"COOLING_APPLIANCES", "SUN_AND_SKIN_CARE"}:
+                extra_mult *= 0.54
+                sustained_future_days = max(sustained_future_days, wet_days_fwd)
+                weather_reason = f"Sustained wet monsoon ({wet_days_fwd} wet days) — cut fan & sun-care intake"
             elif wet_days_fwd >= min_payback_days and avg_fwd_temp <= 26.5:
                 extra_mult *= 0.62
                 sustained_future_days = max(sustained_future_days, wet_days_fwd)
                 weather_reason = f"Sustained cool damp forecast ({avg_fwd_temp:.1f}°C) slows chilled turnover"
 
         # Non-weather demand factors: Holiday calendar, B2B retail promos, and Live News RSS signals
-        if festival_active and fam in {"FESTIVE_BISCUITS", "BOTTLED_WATER", "DRY_RATIONS", "HOT_BEVERAGES"}:
-            extra_mult *= 1.38
+        if festival_active and fam in {
+            "FESTIVE_BISCUITS",
+            "BOTTLED_WATER",
+            "DRY_RATIONS",
+            "HOT_BEVERAGES",
+            "COOKING_OILS_SPICES",
+            "FROZEN_MEATS_SEAFOOD",
+            "CHILLED_DAIRY",
+        }:
+            extra_mult *= 1.40
             sustained_future_days = max(sustained_future_days, 5)
-            weather_reason = "Multi-day Holiday / Poya retail cycle (+5d)"
+            weather_reason = "Multi-day Holiday / Poya / Festive cycle (+5d)"
+
+        if fam == "SCHOOL_STATIONERY" and regime_label != "TRANSIENT_1DAY_RAIN":
+            # Detect Sri Lankan Back-to-School term windows (Dec/Jan & Aug/Sep) from forecast dates
+            first_date = str(future_days[0].get("date", ""))
+            month_num = int(first_date[5:7]) if len(first_date) >= 7 and first_date[5:7].isdigit() else 0
+            if month_num in {12, 1, 8, 9}:
+                extra_mult *= 1.48
+                sustained_future_days = max(sustained_future_days, 7)
+                weather_reason = "Sri Lankan Back-to-School term window — boost stationery & school bags"
+            elif month_num in {5, 6, 7}:
+                extra_mult *= 0.72
+                weather_reason = "Mid-term quiet school cycle — trim stationery intake"
 
         if fam in promo_fam_set:
             extra_mult *= 1.45
@@ -579,16 +635,20 @@ def forecast_cold_start_sku(
 
     mult = 1.0
     reason = "Exponential Smoothing baseline (no prior ML history for this item)"
-    if fam == "RAIN_GEAR":
+    if fam in {"RAIN_GEAR", "COLD_AND_FLU_OTC", "PACKAGING_AND_HARDWARE"}:
         if wet_days == 0 and avg_rain < 3.5:
-            mult = 0.48
-            reason = "Algorithmic EWMA: Dry stretch ahead — cut umbrella/rain-gear intake"
+            mult = 0.48 if fam == "RAIN_GEAR" else 0.70
+            reason = "Algorithmic EWMA: Dry stretch ahead — reduce rain/seasonal intake"
         elif wet_days >= min_payback_days:
             mult = 1.45
-            reason = f"Algorithmic EWMA: {wet_days} wet days ahead — boost rain-gear buffer"
-    elif fam in {"BOTTLED_WATER", "COLD_BEVERAGES"} and hot_days >= min_payback_days:
-        mult = 1.32
-        reason = f"Algorithmic EWMA: {hot_days} hot days ahead — lift cold drink cover"
+            reason = f"Algorithmic EWMA: {wet_days} wet days ahead — boost monsoon buffer"
+    elif fam in {"BOTTLED_WATER", "COLD_BEVERAGES", "COOLING_APPLIANCES", "SUN_AND_SKIN_CARE"}:
+        if hot_days >= min_payback_days:
+            mult = 1.42 if fam in {"COOLING_APPLIANCES", "SUN_AND_SKIN_CARE"} else 1.32
+            reason = f"Algorithmic EWMA: {hot_days} hot days ahead — lift heat/cooling cover"
+        elif wet_days >= min_payback_days and fam in {"COOLING_APPLIANCES", "SUN_AND_SKIN_CARE"}:
+            mult = 0.55
+            reason = "Algorithmic EWMA: Wet weather slows cooling/sun-care sales — cut intake"
 
     q50_daily = round(ewma_base * mult, 2)
     q85_daily = round(q50_daily * 1.22, 2)

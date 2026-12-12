@@ -29,8 +29,18 @@ FAMILY_FRIENDLY: dict[str, str] = {
     "FESTIVE_BISCUITS": "Biscuits & Confectionery",
     "DRY_RATIONS": "Rice, Lentils & Dry Staples",
     "INSTANT_NOODLES": "Instant Noodles & Soups",
-    "CHILLED_DAIRY": "Chilled Dairy & Yoghurt",
+    "CHILLED_DAIRY": "Fresh Milk, Curd & Dairy",
     "FRESH_PRODUCE": "Fresh Produce & Greens",
+    "COOLING_APPLIANCES": "Fans & Cooling Appliances",
+    "SUN_AND_SKIN_CARE": "Sunscreen, Talcum & ORS",
+    "COLD_AND_FLU_OTC": "Samahan, Balms & Cold OTC",
+    "SCHOOL_STATIONERY": "School Books & Stationery",
+    "LAUNDRY_AND_CLEANING": "Detergents & Disinfectants",
+    "COOKING_OILS_SPICES": "Coconut Oil & Spices",
+    "FROZEN_MEATS_SEAFOOD": "Frozen Meats & Ice Cream",
+    "BABY_CARE": "Diapers & Infant Formula",
+    "PERSONAL_HYGIENE": "Soap, Shampoo & Hygiene",
+    "PACKAGING_AND_HARDWARE": "Emergency Torches & Tape",
 }
 
 
@@ -100,10 +110,34 @@ def _build_deterministic_brief(
         )
         if hot_days >= 3:
             _add_adj(
+                "COLD_AND_FLU_OTC",
+                "REDUCE_INTAKE",
+                min(0.70, float(family_forecasts.get("COLD_AND_FLU_OTC", {}).get("surge_ratio", 0.66))),
+                "Warm dry days slow herbal balm & cold-remedy turnover — trim orders.",
+            )
+            _add_adj(
                 "HOT_BEVERAGES",
                 "REDUCE_INTAKE",
                 min(0.80, float(family_forecasts.get("HOT_BEVERAGES", {}).get("surge_ratio", 0.75))),
-                "Warm daytime forecast — trim hot beverage restock.",
+                "Warm daytime forecast — trim hot tea & coffee restock.",
+            )
+            _add_adj(
+                "PACKAGING_AND_HARDWARE",
+                "REDUCE_INTAKE",
+                min(0.82, float(family_forecasts.get("PACKAGING_AND_HARDWARE", {}).get("surge_ratio", 0.80))),
+                "Clear forecast lowers emergency lantern & waterproof tape demand.",
+            )
+            _add_adj(
+                "COOLING_APPLIANCES",
+                "INCREASE_ORDER",
+                max(1.45, float(family_forecasts.get("COOLING_APPLIANCES", {}).get("surge_ratio", 1.52))),
+                f"Sustained {hot_days} hot days — boost pedestal & rechargeable fan stock.",
+            )
+            _add_adj(
+                "SUN_AND_SKIN_CARE",
+                "INCREASE_ORDER",
+                max(1.40, float(family_forecasts.get("SUN_AND_SKIN_CARE", {}).get("surge_ratio", 1.46))),
+                "High UV & heat lifts sunscreen, prickly-heat powder, and ORS demand.",
             )
             _add_adj(
                 "BOTTLED_WATER",
@@ -112,10 +146,16 @@ def _build_deterministic_brief(
                 f"Sustained {hot_days} hot days ahead — boost hydration stock & front staging.",
             )
             _add_adj(
+                "CHILLED_DAIRY",
+                "INCREASE_ORDER",
+                max(1.25, float(family_forecasts.get("CHILLED_DAIRY", {}).get("surge_ratio", 1.32))),
+                "Warm weather increases fresh milk, curd & chilled yoghurt velocity.",
+            )
+            _add_adj(
                 "COLD_BEVERAGES",
                 "INCREASE_ORDER",
                 max(1.28, float(family_forecasts.get("COLD_BEVERAGES", {}).get("surge_ratio", 1.32))),
-                "High temperature drives chilled drink turnover.",
+                "High temperature drives chilled drinks & ice-cream turnover.",
             )
 
     if is_wet_season:
@@ -126,10 +166,40 @@ def _build_deterministic_brief(
             f"Multi-day rain ahead ({wet_days} wet days) — stage umbrellas & raincoats upfront.",
         )
         _add_adj(
+            "COLD_AND_FLU_OTC",
+            "INCREASE_ORDER",
+            max(1.32, float(family_forecasts.get("COLD_AND_FLU_OTC", {}).get("surge_ratio", 1.42))),
+            "Cool wet monsoon elevates Samahan, Vitamin C & herbal balm sales.",
+        )
+        _add_adj(
             "MOSQUITO_CARE",
             "INCREASE_ORDER",
             max(1.25, float(family_forecasts.get("MOSQUITO_CARE", {}).get("surge_ratio", 1.32))),
             "Persistent moisture elevates repellent & coil demand.",
+        )
+        _add_adj(
+            "LAUNDRY_AND_CLEANING",
+            "INCREASE_ORDER",
+            max(1.22, float(family_forecasts.get("LAUNDRY_AND_CLEANING", {}).get("surge_ratio", 1.28))),
+            "Humid wet weeks increase disinfectant & anti-mold cleaner orders.",
+        )
+        _add_adj(
+            "PACKAGING_AND_HARDWARE",
+            "INCREASE_ORDER",
+            max(1.28, float(family_forecasts.get("PACKAGING_AND_HARDWARE", {}).get("surge_ratio", 1.35))),
+            "Storm outlook raises emergency lantern, battery & waterproof tape demand.",
+        )
+        _add_adj(
+            "COOLING_APPLIANCES",
+            "REDUCE_INTAKE",
+            min(0.58, float(family_forecasts.get("COOLING_APPLIANCES", {}).get("surge_ratio", 0.54))),
+            "Cool rainy weather slows fan & cooler purchases — pause excess orders.",
+        )
+        _add_adj(
+            "SUN_AND_SKIN_CARE",
+            "REDUCE_INTAKE",
+            min(0.58, float(family_forecasts.get("SUN_AND_SKIN_CARE", {}).get("surge_ratio", 0.54))),
+            "Overcast wet days sharply lower sunscreen & cooling talcum turnover.",
         )
         if avg_temp <= 26.8:
             _add_adj(
@@ -138,6 +208,20 @@ def _build_deterministic_brief(
                 min(0.68, float(family_forecasts.get("COLD_BEVERAGES", {}).get("surge_ratio", 0.62))),
                 "Cool damp days slow cold beverage velocity — cut chilled restock.",
             )
+
+    # Calendar / School term / Festive adjustments present in family_forecasts
+    for cal_fam, label_hint in [
+        ("SCHOOL_STATIONERY", "Back-to-School term demand shift."),
+        ("COOKING_OILS_SPICES", "Festive & household cooking cycle lift."),
+        ("FESTIVE_BISCUITS", "Holiday / Poya gift-pack surge."),
+    ]:
+        fc = family_forecasts.get(cal_fam)
+        if fc and not any(a["family"] == cal_fam for a in adjustments):
+            sr = float(fc.get("surge_ratio", 1.0))
+            if sr >= 1.25:
+                _add_adj(cal_fam, "INCREASE_ORDER", sr, fc.get("driver_reason", label_hint))
+            elif sr <= 0.78:
+                _add_adj(cal_fam, "REDUCE_INTAKE", sr, fc.get("driver_reason", label_hint))
 
     for sig in news_signals:
         ftype = sig.get("factor_type", "")

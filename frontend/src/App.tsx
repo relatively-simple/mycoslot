@@ -210,7 +210,7 @@ export function App() {
     }
   }
 
-  async function handleLoadSampleCsv(sampleName: string) {
+  async function handleLoadAnnualFlow() {
     setLoading(true);
     try {
       const q = new URLSearchParams({
@@ -219,11 +219,13 @@ export function App() {
         festival_promo_active: String(festivalPromo),
         max_rearrangements: String(maxRearrangements),
       });
-      const res = await fetch(`/api/load-sample-csv/${sampleName}?${q.toString()}`, {
+      const res = await fetch(`/api/load-sample-flow?${q.toString()}`, {
         method: 'POST',
       });
-      setPlan(await res.json());
-      setActiveTrace(null);
+      if (res.ok) {
+        setPlan(await res.json());
+        setActiveTrace(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -691,8 +693,11 @@ export function App() {
                   <StockAndBuyingPage
                     plan={plan}
                     currency={currency}
+                    locationId={locationId}
+                    weatherProfile={weatherProfile}
+                    festivalPromo={festivalPromo}
                     onUploadCsv={handleUploadCsv}
-                    onLoadSample={handleLoadSampleCsv}
+                    onLoadAnnualFlow={handleLoadAnnualFlow}
                     onOpenPhoneModal={() => setShowPhoneModal(true)}
                   />
                 )}

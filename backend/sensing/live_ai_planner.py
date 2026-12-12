@@ -9,6 +9,7 @@ paths, and auto-calculates Fast-Selling Products & Expected Stock to Buy.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from typing import Any
 import numpy as np
 
@@ -25,7 +26,7 @@ from backend.sensing.forecaster import (
     forecast_cold_start_sku,
     predict_live_family_forecasts,
 )
-from backend.sensing.llm_surroundings_agent import analyze_surroundings_hybrid
+from backend.sensing.llm_surroundings_agent import FAMILY_FRIENDLY, analyze_surroundings_hybrid
 from backend.sensing.news_rss_agent import fetch_live_sri_lanka_news
 from backend.sensing.shock_agent import parse_shock_text
 from backend.simulator.grid_pathfinder import extract_layout_features, find_forklift_path, rc_to_xy
@@ -41,26 +42,46 @@ ERGONOMIC_TIER_BY_FAMILY: dict[str, str] = {
     "BOTTLED_WATER": "HEAVY_BASE",
     "DRY_RATIONS": "HEAVY_BASE",
     "COLD_BEVERAGES": "HEAVY_BASE",
+    "COOKING_OILS_SPICES": "HEAVY_BASE",
+    "COOLING_APPLIANCES": "HEAVY_BASE",
+    "LAUNDRY_AND_CLEANING": "HEAVY_BASE",
+    "PACKAGING_AND_HARDWARE": "HEAVY_BASE",
     "RAIN_GEAR": "STANDARD_MID",
     "MOSQUITO_CARE": "STANDARD_MID",
     "CHILLED_DAIRY": "STANDARD_MID",
+    "FROZEN_MEATS_SEAFOOD": "STANDARD_MID",
+    "BABY_CARE": "STANDARD_MID",
+    "PERSONAL_HYGIENE": "STANDARD_MID",
+    "SCHOOL_STATIONERY": "STANDARD_MID",
     "FESTIVE_BISCUITS": "FRAGILE_TOP",
     "INSTANT_NOODLES": "FRAGILE_TOP",
     "HOT_BEVERAGES": "FRAGILE_TOP",
     "FRESH_PRODUCE": "FRAGILE_TOP",
+    "SUN_AND_SKIN_CARE": "FRAGILE_TOP",
+    "COLD_AND_FLU_OTC": "FRAGILE_TOP",
 }
 
 CO_PICK_GROUP_BY_FAMILY: dict[str, str] = {
-    "RAIN_GEAR": "Rain & Dengue Kit",
-    "MOSQUITO_CARE": "Rain & Dengue Kit",
-    "HOT_BEVERAGES": "Tea & Dry Snacks",
-    "FESTIVE_BISCUITS": "Tea & Dry Snacks",
-    "INSTANT_NOODLES": "Tea & Dry Snacks",
-    "BOTTLED_WATER": "Hydration & Staples",
-    "COLD_BEVERAGES": "Hydration & Staples",
-    "DRY_RATIONS": "Hydration & Staples",
+    "RAIN_GEAR": "Monsoon & Emergency",
+    "MOSQUITO_CARE": "Monsoon & Emergency",
+    "COLD_AND_FLU_OTC": "Monsoon & Emergency",
+    "PACKAGING_AND_HARDWARE": "Monsoon & Emergency",
+    "HOT_BEVERAGES": "Tea, Biscuits & Quick Meals",
+    "FESTIVE_BISCUITS": "Tea, Biscuits & Quick Meals",
+    "INSTANT_NOODLES": "Tea, Biscuits & Quick Meals",
+    "BOTTLED_WATER": "Hydration, Cooling & Sun",
+    "COLD_BEVERAGES": "Hydration, Cooling & Sun",
+    "COOLING_APPLIANCES": "Hydration, Cooling & Sun",
+    "SUN_AND_SKIN_CARE": "Hydration, Cooling & Sun",
+    "DRY_RATIONS": "Pantry & Home Staples",
+    "COOKING_OILS_SPICES": "Pantry & Home Staples",
+    "LAUNDRY_AND_CLEANING": "Pantry & Home Staples",
+    "BABY_CARE": "Family & Personal Care",
+    "PERSONAL_HYGIENE": "Family & Personal Care",
+    "SCHOOL_STATIONERY": "School & Seasonal",
     "CHILLED_DAIRY": "Cold Chain",
     "FRESH_PRODUCE": "Cold Chain",
+    "FROZEN_MEATS_SEAFOOD": "Cold Chain",
 }
 
 
@@ -416,6 +437,81 @@ def generate_live_warehouse_plan(
             }
         )
 
+    # 9b. Box-Level Demand-Based Purchasing Plan across ALL 20 categories
+    # Pass 1: guarantee top 1 SKU from every represented category (including REDUCE_INTAKE families).
+    # Pass 2: add a 2nd SKU from highest-velocity families up to 32 rows.
+    demand_purchase_plan: list[dict[str, Any]] = []
+    selected_purchase_skus: list[tuple[Any, dict[str, Any], float, float, str, str]] = []
+    seen_purchase_fams: dict[str, int] = {}
+    for entry in ranked_live_skus:
+        fam = entry[1]["family"]
+        if seen_purchase_fams.get(fam, 0) == 0:
+            selected_purchase_skus.append(entry)
+            seen_purchase_fams[fam] = 1
+    for entry in ranked_live_skus:
+        if len(selected_purchase_skus) >= 32:
+            break
+        fam = entry[1]["family"]
+        if seen_purchase_fams.get(fam, 0) == 1 and entry not in selected_purchase_skus:
+            selected_purchase_skus.append(entry)
+            seen_purchase_fams[fam] = 2
+
+    for _, r, vel_q50, vel_q85, method, driver_txt in selected_purchase_skus:
+        fam = r["family"]
+        fam_info = fam_forecasts.get(fam, {})
+        s_ratio = float(fam_info.get("surge_ratio", 1.0))
+        eff_lead = int(r.get("lead_time_days", 3)) + (extra_lead_days if r["temp_zone"] == "AMBIENT" else 0)
+        units_per_box = max(1, int(r.get("pallet_case_pack", 12)))
+        curr_units = int(r["stock_qty"])
+        curr_boxes = round(curr_units / units_per_box, 1)
+
+        is_cut = s_ratio <= 0.78
+        pred_14d_units = int(round((vel_q50 if is_cut else vel_q85) * 14.0))
+        pred_14d_boxes = round(pred_14d_units / units_per_box, 1)
+
+        if is_cut:
+            rec_boxes = 0
+            rec_units = 0
+            action = "REDUCE_INTAKE"
+        else:
+            target_units = vel_q85 * (eff_lead + 10.0)
+            shortfall = max(0.0, target_units - curr_units)
+            rec_boxes = int(math.ceil(shortfall / units_per_box)) if shortfall >= units_per_box * 0.5 else 0
+            rec_units = rec_boxes * units_per_box
+            action = "BUY_NOW" if rec_boxes > 0 else "HOLD_OK"
+
+        est_cost_usd = round(rec_units * float(r.get("unit_value_usd", 2.5)), 2)
+        demand_purchase_plan.append(
+            {
+                "sku_id": r["sku_id"],
+                "sku_name": r["sku_name"],
+                "family": fam,
+                "category_label": FAMILY_FRIENDLY.get(fam, fam),
+                "temp_zone": r["temp_zone"],
+                "units_per_box": units_per_box,
+                "current_stock_units": curr_units,
+                "current_stock_boxes": curr_boxes,
+                "daily_sales_rate": round(vel_q50, 1),
+                "predicted_14d_units": pred_14d_units,
+                "predicted_14d_boxes": pred_14d_boxes,
+                "recommended_boxes_to_buy": rec_boxes,
+                "recommended_units_to_buy": rec_units,
+                "action": action,
+                "surge_delta_pct": round((s_ratio - 1.0) * 100),
+                "estimated_cost_usd": est_cost_usd,
+                "forecast_method": method,
+                "driver_reason": driver_txt,
+            }
+        )
+
+    demand_purchase_plan.sort(
+        key=lambda x: (
+            0 if x["action"] == "BUY_NOW" else (1 if x["action"] == "REDUCE_INTAKE" else 2),
+            -x["recommended_boxes_to_buy"],
+            x["surge_delta_pct"],
+        )
+    )
+
     perish_res = evaluate_perishables_and_reorders(
         perish_input,
         shock_direction="UPWARD" if any(f["surge_ratio"] >= 1.25 for f in fam_forecasts.values()) else overall_dir,
@@ -430,9 +526,9 @@ def generate_live_warehouse_plan(
 
     # 10. Efficient Dual-Graph A* Trip & Cooler-Door Batch Plan on User's Painted Grid
     rng = np.random.default_rng(101)
-    fast_pool = [r for r in sku_records if r["zone"] == "STATIC_FAST_A"][:80]
-    bc_pool = [r for r in sku_records if r["zone"] == "STATIC_BC_CORE"][:140]
-    cold_pool = [r for r in sku_records if r["zone"] == "COLD_PERISHABLE"][:60]
+    fast_pool = [r for r in sku_records if r["zone"] == "STATIC_FAST_A"][:80] or sku_records[:20]
+    bc_pool = [r for r in sku_records if r["zone"] == "STATIC_BC_CORE"][:140] or sku_records[:20]
+    cold_pool = [r for r in sku_records if r["zone"] == "COLD_PERISHABLE"][:60] or sku_records[:10]
     hot_pool = [sku_map[mv["sku_id"]] for mv in (tier1_inbound + tier2_pulls)] or bc_pool[:16]
 
     picker_waves: list[dict[str, Any]] = []
@@ -631,6 +727,7 @@ def generate_live_warehouse_plan(
         },
         "ai_family_forecasts": sorted(fam_forecasts.values(), key=lambda x: -x["surge_ratio"]),
         "fast_selling_products": fast_selling_products,
+        "demand_purchase_plan": demand_purchase_plan,
         "recent_scans": scans_info["recent_scans"],
         "last_scan_id": scans_info["last_scan_id"],
         "layout_plan": {
