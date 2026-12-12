@@ -15,7 +15,6 @@ import joblib
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-import shap
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
@@ -255,6 +254,8 @@ def train_and_audit_models(
     q20_t = np.minimum(lgb_test_preds["q20"], lgb_test_preds["q50"])
     q50_t = lgb_test_preds["q50"]
     q85_t = np.maximum(lgb_test_preds["q85"], lgb_test_preds["q50"])
+
+    import shap
 
     explainer = shap.TreeExplainer(lgb_models["q50"])
     shap_sample = X_test_imp.iloc[: min(300, len(X_test_imp))]

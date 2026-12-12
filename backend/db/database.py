@@ -12,15 +12,26 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
+import tempfile
 from typing import Any
 import pandas as pd
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_PROCESSED = ROOT_DIR / "data" / "processed"
-DB_PATH = ROOT_DIR / "data" / "mycoslot.db"
+
+
+def _resolve_db_path() -> Path:
+    default_dir = ROOT_DIR / "data"
+    if default_dir.exists() and os.access(default_dir, os.W_OK):
+        return default_dir / "mycoslot.db"
+    return Path(tempfile.gettempdir()) / "mycoslot.db"
+
+
+DB_PATH = _resolve_db_path()
 
 GRID_ROWS = 16
 GRID_COLS = 20
