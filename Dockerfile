@@ -10,7 +10,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOST=0.0.0.0 \
-    PORT=8000
+    PORT=7860
 
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 
@@ -23,5 +23,8 @@ COPY data/ ./data/
 COPY run.py README.md ./
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-EXPOSE 8000
-CMD ["sh", "-c", "python run.py --host 0.0.0.0 --port ${PORT:-8000}"]
+# Ensure SQLite database directory is writable for non-root Docker hosts (e.g., Hugging Face Spaces UID 1000)
+RUN chmod -R 777 /app/data
+
+EXPOSE 7860
+CMD ["sh", "-c", "python run.py --host 0.0.0.0 --port ${PORT:-7860}"]

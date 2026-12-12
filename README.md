@@ -1,8 +1,30 @@
+---
+title: MycoSlot Warehouse AI
+emoji: 📦
+colorFrom: green
+colorTo: blue
+sdk: docker
+app_port: 7860
+---
+
 # MycoSlot — AI Warehouse Layout, Live QR Stocking & Path Optimizer
 
-**MycoSlot** is a standalone warehouse intelligence platform that models your physical floor grid (1-sided/2-sided shelves, wide forklift lanes, narrow human shortcuts, and cooler doors), syncs live phone QR scans into SQLite, predicts bidirectional weather & local news demand shifts, and optimizes front-bay arrangements and conflict-free floor routes.
+**MycoSlot** is a standalone warehouse intelligence platform that models your physical floor grid (1-sided/2-sided shelves, wide forklift lanes, narrow human shortcuts, and cooler doors), syncs live phone QR scans into SQLite, predicts bidirectional weather & local news demand shifts across 20 warehouse categories, analyzes 365-day annual stock flows into exact box-level purchase orders, and optimizes front-bay arrangements and conflict-free floor routes.
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/relatively-simple/mycoslot)
+---
+
+## Free Public Hosting (No Credit Card Required)
+
+This repository is pre-configured for **Hugging Face Spaces (Docker SDK — Free CPU Basic: 2 vCPU, 16 GB RAM, automatic HTTPS)**:
+
+1. Create a free account at [huggingface.co/join](https://huggingface.co/join) (no credit card needed).
+2. Open [huggingface.co/new-space](https://huggingface.co/new-space) → name it `mycoslot` → select **Docker (Blank)** → **Free CPU Basic** → **Create Space**.
+3. Push this repository directly to your Space (or connect via GitHub Actions):
+   ```bash
+   git remote add hf https://huggingface.co/spaces/<YOUR_HF_USERNAME>/mycoslot
+   git push hf main
+   ```
+4. Within ~2–3 minutes, your live HTTPS app is online at `https://<YOUR_HF_USERNAME>-mycoslot.hf.space` (including full rear-camera phone QR scanning at `/scan`).
 
 ---
 
