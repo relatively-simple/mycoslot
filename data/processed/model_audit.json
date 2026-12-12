@@ -1,0 +1,449 @@
+{
+  "split_protocol": {
+    "method": "Strict Chronological Split (Fit Imputers/Scalers on Train Only)",
+    "train_dates": "2025-01-15 to 2025-08-30 (228 days)",
+    "val_dates": "2025-08-31 to 2025-10-21 (52 days)",
+    "test_dates": "2025-10-22 to 2025-12-31 (71 days)",
+    "train_rows": 2280,
+    "val_rows": 520,
+    "test_rows": 710
+  },
+  "missing_value_audit": {
+    "lag_1": 0,
+    "lag_7": 0,
+    "lag_14": 0,
+    "roll_mean_7": 0,
+    "roll_std_14": 0,
+    "forecast_precip_mm": 50,
+    "forecast_temp_max_c": 0,
+    "is_weekend": 0,
+    "is_festival_window": 0,
+    "monsoon_intensity": 0,
+    "family_code": 0,
+    "units": 0
+  },
+  "models_benchmark": [
+    {
+      "model": "Seasonal Naive (Lag-7)",
+      "mae": 54.4803,
+      "mae_ci95": [
+        49.876,
+        59.2667
+      ],
+      "wape_pct": 29.51,
+      "wape_ci95_pct": [
+        27.14,
+        31.65
+      ]
+    },
+    {
+      "model": "Ridge GLM (Log-Linear)",
+      "mae": 53.2673,
+      "mae_ci95": [
+        48.6003,
+        57.7799
+      ],
+      "wape_pct": 28.85,
+      "wape_ci95_pct": [
+        26.91,
+        31.07
+      ]
+    },
+    {
+      "model": "LightGBM Q50 (MycoSlot)",
+      "mae": 25.0795,
+      "mae_ci95": [
+        22.8345,
+        27.6911
+      ],
+      "wape_pct": 13.58,
+      "wape_ci95_pct": [
+        12.73,
+        14.59
+      ]
+    }
+  ],
+  "quantile_calibration": {
+    "pinball_q20": 8.7831,
+    "pinball_q50": 12.5398,
+    "pinball_q85": 8.5736,
+    "empirical_coverage": {
+      "q20_target_20pct": 24.1,
+      "q50_target_50pct": 53.8,
+      "q85_target_85pct": 85.2
+    },
+    "validation_calibration_scales": {
+      "q20": 0.9932,
+      "q50": 0.9995,
+      "q85": 1.0153
+    }
+  },
+  "selected_hyperparameters": {
+    "q20": {
+      "num_leaves": 31,
+      "learning_rate": 0.04,
+      "min_child_samples": 12,
+      "reg_alpha": 0.2,
+      "reg_lambda": 1.0,
+      "best_iteration": 143,
+      "val_pinball_loss": 5.6652
+    },
+    "q50": {
+      "num_leaves": 15,
+      "learning_rate": 0.06,
+      "min_child_samples": 8,
+      "reg_alpha": 0.2,
+      "reg_lambda": 1.0,
+      "best_iteration": 160,
+      "val_pinball_loss": 8.3675
+    },
+    "q85": {
+      "num_leaves": 15,
+      "learning_rate": 0.06,
+      "min_child_samples": 12,
+      "reg_alpha": 0.0,
+      "reg_lambda": 0.2,
+      "best_iteration": 156,
+      "val_pinball_loss": 5.3479
+    }
+  },
+  "shap_feature_importance": [
+    {
+      "feature": "roll_mean_7",
+      "mean_abs_shap": 0.2017,
+      "share_pct": 34.9
+    },
+    {
+      "feature": "family_code",
+      "mean_abs_shap": 0.1055,
+      "share_pct": 18.3
+    },
+    {
+      "feature": "monsoon_intensity",
+      "mean_abs_shap": 0.0704,
+      "share_pct": 12.2
+    },
+    {
+      "feature": "is_weekend",
+      "mean_abs_shap": 0.0426,
+      "share_pct": 7.4
+    },
+    {
+      "feature": "lag_14",
+      "mean_abs_shap": 0.0368,
+      "share_pct": 6.4
+    },
+    {
+      "feature": "lag_1",
+      "mean_abs_shap": 0.0357,
+      "share_pct": 6.2
+    },
+    {
+      "feature": "forecast_precip_mm",
+      "mean_abs_shap": 0.0327,
+      "share_pct": 5.7
+    },
+    {
+      "feature": "lag_7",
+      "mean_abs_shap": 0.0268,
+      "share_pct": 4.6
+    },
+    {
+      "feature": "roll_std_14",
+      "mean_abs_shap": 0.0183,
+      "share_pct": 3.2
+    },
+    {
+      "feature": "forecast_temp_max_c",
+      "mean_abs_shap": 0.0056,
+      "share_pct": 1.0
+    },
+    {
+      "feature": "is_festival_window",
+      "mean_abs_shap": 0.0022,
+      "share_pct": 0.4
+    }
+  ],
+  "fan_chart_rain_gear": [
+    {
+      "date": "2025-11-27",
+      "actual": 160.5,
+      "q20": 134.9,
+      "q50": 186.5,
+      "q85": 186.5,
+      "naive": 90.7
+    },
+    {
+      "date": "2025-11-28",
+      "actual": 36.4,
+      "q20": 44.1,
+      "q50": 51.5,
+      "q85": 79.9,
+      "naive": 75.1
+    },
+    {
+      "date": "2025-11-29",
+      "actual": 55.8,
+      "q20": 43.7,
+      "q50": 45.6,
+      "q85": 55.0,
+      "naive": 50.4
+    },
+    {
+      "date": "2025-11-30",
+      "actual": 49.6,
+      "q20": 46.1,
+      "q50": 46.1,
+      "q85": 57.2,
+      "naive": 57.3
+    },
+    {
+      "date": "2025-12-01",
+      "actual": 45.5,
+      "q20": 40.2,
+      "q50": 42.9,
+      "q85": 58.6,
+      "naive": 32.5
+    },
+    {
+      "date": "2025-12-02",
+      "actual": 46.4,
+      "q20": 43.6,
+      "q50": 45.2,
+      "q85": 60.3,
+      "naive": 44.5
+    },
+    {
+      "date": "2025-12-03",
+      "actual": 42.6,
+      "q20": 41.7,
+      "q50": 43.3,
+      "q85": 64.6,
+      "naive": 159.5
+    },
+    {
+      "date": "2025-12-04",
+      "actual": 87.9,
+      "q20": 66.0,
+      "q50": 66.0,
+      "q85": 80.6,
+      "naive": 160.5
+    },
+    {
+      "date": "2025-12-05",
+      "actual": 43.7,
+      "q20": 39.9,
+      "q50": 43.9,
+      "q85": 58.4,
+      "naive": 36.4
+    },
+    {
+      "date": "2025-12-06",
+      "actual": 34.6,
+      "q20": 45.7,
+      "q50": 47.5,
+      "q85": 56.7,
+      "naive": 55.8
+    },
+    {
+      "date": "2025-12-07",
+      "actual": 58.0,
+      "q20": 43.7,
+      "q50": 44.9,
+      "q85": 51.0,
+      "naive": 49.6
+    },
+    {
+      "date": "2025-12-08",
+      "actual": 113.7,
+      "q20": 128.2,
+      "q50": 139.1,
+      "q85": 139.1,
+      "naive": 45.5
+    },
+    {
+      "date": "2025-12-09",
+      "actual": 153.4,
+      "q20": 140.2,
+      "q50": 178.0,
+      "q85": 178.0,
+      "naive": 46.4
+    },
+    {
+      "date": "2025-12-10",
+      "actual": 134.6,
+      "q20": 110.9,
+      "q50": 123.2,
+      "q85": 130.5,
+      "naive": 42.6
+    },
+    {
+      "date": "2025-12-11",
+      "actual": 33.6,
+      "q20": 43.2,
+      "q50": 52.3,
+      "q85": 78.5,
+      "naive": 87.9
+    },
+    {
+      "date": "2025-12-12",
+      "actual": 115.9,
+      "q20": 122.2,
+      "q50": 130.7,
+      "q85": 140.4,
+      "naive": 43.7
+    },
+    {
+      "date": "2025-12-13",
+      "actual": 48.0,
+      "q20": 42.7,
+      "q50": 49.0,
+      "q85": 66.2,
+      "naive": 34.6
+    },
+    {
+      "date": "2025-12-14",
+      "actual": 132.1,
+      "q20": 139.5,
+      "q50": 161.0,
+      "q85": 186.0,
+      "naive": 58.0
+    },
+    {
+      "date": "2025-12-15",
+      "actual": 156.7,
+      "q20": 135.8,
+      "q50": 169.5,
+      "q85": 183.8,
+      "naive": 113.7
+    },
+    {
+      "date": "2025-12-16",
+      "actual": 168.6,
+      "q20": 132.2,
+      "q50": 170.9,
+      "q85": 181.5,
+      "naive": 153.4
+    },
+    {
+      "date": "2025-12-17",
+      "actual": 40.2,
+      "q20": 47.1,
+      "q50": 60.4,
+      "q85": 87.5,
+      "naive": 134.6
+    },
+    {
+      "date": "2025-12-18",
+      "actual": 83.9,
+      "q20": 60.4,
+      "q50": 69.2,
+      "q85": 72.4,
+      "naive": 33.6
+    },
+    {
+      "date": "2025-12-19",
+      "actual": 154.6,
+      "q20": 131.1,
+      "q50": 175.3,
+      "q85": 203.5,
+      "naive": 115.9
+    },
+    {
+      "date": "2025-12-20",
+      "actual": 178.3,
+      "q20": 136.3,
+      "q50": 174.3,
+      "q85": 222.2,
+      "naive": 48.0
+    },
+    {
+      "date": "2025-12-21",
+      "actual": 113.1,
+      "q20": 88.3,
+      "q50": 117.8,
+      "q85": 141.7,
+      "naive": 132.1
+    },
+    {
+      "date": "2025-12-22",
+      "actual": 28.7,
+      "q20": 50.8,
+      "q50": 55.3,
+      "q85": 94.1,
+      "naive": 156.7
+    },
+    {
+      "date": "2025-12-23",
+      "actual": 64.1,
+      "q20": 56.3,
+      "q50": 57.0,
+      "q85": 82.8,
+      "naive": 168.6
+    },
+    {
+      "date": "2025-12-24",
+      "actual": 35.7,
+      "q20": 39.0,
+      "q50": 43.8,
+      "q85": 64.6,
+      "naive": 40.2
+    },
+    {
+      "date": "2025-12-25",
+      "actual": 98.1,
+      "q20": 88.9,
+      "q50": 95.3,
+      "q85": 123.0,
+      "naive": 83.9
+    },
+    {
+      "date": "2025-12-26",
+      "actual": 50.7,
+      "q20": 43.2,
+      "q50": 53.7,
+      "q85": 76.3,
+      "naive": 154.6
+    },
+    {
+      "date": "2025-12-27",
+      "actual": 153.2,
+      "q20": 142.1,
+      "q50": 161.5,
+      "q85": 186.2,
+      "naive": 178.3
+    },
+    {
+      "date": "2025-12-28",
+      "actual": 77.0,
+      "q20": 68.9,
+      "q50": 72.8,
+      "q85": 90.3,
+      "naive": 113.1
+    },
+    {
+      "date": "2025-12-29",
+      "actual": 42.1,
+      "q20": 38.7,
+      "q50": 43.5,
+      "q85": 60.1,
+      "naive": 28.7
+    },
+    {
+      "date": "2025-12-30",
+      "actual": 43.6,
+      "q20": 41.5,
+      "q50": 46.8,
+      "q85": 65.3,
+      "naive": 64.1
+    },
+    {
+      "date": "2025-12-31",
+      "actual": 97.3,
+      "q20": 79.8,
+      "q50": 89.4,
+      "q85": 93.4,
+      "naive": 35.7
+    }
+  ]
+}

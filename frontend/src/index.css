@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Flowing gradient & drifting dot background for the Setup Wizard */
+@keyframes wizardGradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes wizardOrbDrift {
+  0% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(38px, -24px, 0) scale(1.06);
+  }
+  66% {
+    transform: translate3d(-28px, 28px, 0) scale(0.96);
+  }
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+  }
+}
+
+@keyframes wizardDotDrift {
+  0% {
+    background-position: 0px 0px;
+  }
+  100% {
+    background-position: 28px 28px;
+  }
+}
+
+.wizard-animated-bg {
+  background: linear-gradient(
+    -45deg,
+    #020617,
+    #062c2b,
+    #0f172a,
+    #0c2d48,
+    #041f1e
+  );
+  background-size: 320% 320%;
+  animation: wizardGradientFlow 18s ease infinite;
+}
+
+.wizard-dot-mesh {
+  background-image: radial-gradient(rgba(52, 211, 153, 0.24) 1.25px, transparent 1.25px);
+  background-size: 28px 28px;
+  animation: wizardDotDrift 9s linear infinite;
+}
+
+.wizard-orb {
+  animation: wizardOrbDrift 14s ease-in-out infinite;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #09090b !important;
+  }
+  .print-card {
+    box-shadow: none !important;
+    border: 1px solid #d4d4d8 !important;
+    background: #ffffff !important;
+    color: #09090b !important;
+    margin: 0 !important;
+    padding: 12px !important;
+  }
+}

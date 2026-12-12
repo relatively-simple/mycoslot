@@ -1,0 +1,6 @@
+{
+  "source": "Open-Meteo Live Colombo Calibration",
+  "false_positive_storm_rate_3d": 0.14,
+  "false_negative_storm_rate_3d": 0.09,
+  "precip_mae_mm_7d": 11.4
+}
