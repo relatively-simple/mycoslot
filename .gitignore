@@ -13,3 +13,4 @@ submission/
 scripts/generate_technical_report.py
 .env
 *.log
+.fastapicloud/

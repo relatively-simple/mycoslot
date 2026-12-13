@@ -8,17 +8,53 @@ unstructured operational alerts.
 
 from __future__ import annotations
 
+import ctypes
 import json
 from pathlib import Path
+import site
 from typing import Any
 import joblib
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+
+
+def _import_lightgbm() -> Any:
+    """Import LightGBM, preloading bundled libgomp from scikit-learn/scipy wheels on slim Linux containers."""
+    try:
+        import lightgbm as _lgb
+
+        return _lgb
+    except OSError:
+        try:
+            search_roots: list[Path] = []
+            for sp in site.getsitepackages():
+                search_roots.append(Path(sp))
+            search_roots.append(Path(site.__file__).resolve().parent / "site-packages")
+            for root in search_roots:
+                for libs_dir in ("scikit_learn.libs", "scipy.libs", "lightgbm/.libs"):
+                    candidate_dir = root / libs_dir
+                    if not candidate_dir.exists():
+                        continue
+                    for so_path in sorted(candidate_dir.glob("libgomp*.so*")):
+                        try:
+                            ctypes.CDLL(str(so_path), mode=getattr(ctypes, "RTLD_GLOBAL", 0))
+                            import lightgbm as _lgb
+
+                            return _lgb
+                        except OSError:
+                            continue
+        except Exception:
+            pass
+        return None
+    except ImportError:
+        return None
+
+
+lgb = _import_lightgbm()
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -365,13 +401,21 @@ def load_trained_forecasters(models_dir: Path = DEFAULT_MODELS_DIR) -> dict[str,
                 scales[k] = float(cal_data.get("scales", {}).get(k, 1.0))
         except Exception:
             pass
-    bundle = {
-        "imputer": joblib.load(models_dir / "imputer.joblib"),
-        "q20": joblib.load(models_dir / "lgb_q20.joblib"),
-        "q50": joblib.load(models_dir / "lgb_q50.joblib"),
-        "q85": joblib.load(models_dir / "lgb_q85.joblib"),
-        "scales": scales,
-    }
+    if lgb is None:
+        bundle = {"fallback": True, "scales": scales}
+        _MODEL_CACHE[key] = bundle
+        return bundle
+    try:
+        bundle = {
+            "fallback": False,
+            "imputer": joblib.load(models_dir / "imputer.joblib"),
+            "q20": joblib.load(models_dir / "lgb_q20.joblib"),
+            "q50": joblib.load(models_dir / "lgb_q50.joblib"),
+            "q85": joblib.load(models_dir / "lgb_q85.joblib"),
+            "scales": scales,
+        }
+    except Exception:
+        bundle = {"fallback": True, "scales": scales}
     _MODEL_CACHE[key] = bundle
     return bundle
 
@@ -397,7 +441,6 @@ def predict_live_family_forecasts(
       news RSS alerts, B2B retail promos, and holiday calendars).
     """
     bundle = load_trained_forecasters(models_dir)
-    imputer = bundle["imputer"]
     # Evaluate LightGBM specifically on future Days +1..+10 (skip Day 0 today so 1-day rain doesn't bias!)
     future_days = daily_weather[1:11] if len(daily_weather) > 1 else daily_weather
     if not future_days:
@@ -445,12 +488,19 @@ def predict_live_family_forecasts(
             meta_rows.append((fam, precip, temp_c))
 
     X_live = pd.DataFrame(rows, columns=FEATURE_COLS)
-    X_live_imp = pd.DataFrame(imputer.transform(X_live), columns=FEATURE_COLS)
-
     scales = bundle.get("scales", {"q20": 1.0, "q50": 1.0, "q85": 1.0})
-    q20_pred = np.maximum(0.0, np.expm1(bundle["q20"].predict(X_live_imp)) * float(scales.get("q20", 1.0)))
-    q50_pred = np.maximum(0.0, np.expm1(bundle["q50"].predict(X_live_imp)) * float(scales.get("q50", 1.0)))
-    q85_pred = np.maximum(0.0, np.expm1(bundle["q85"].predict(X_live_imp)) * float(scales.get("q85", 1.0)))
+
+    if bundle.get("fallback"):
+        mean_arr = X_live["roll_mean_7"].to_numpy(dtype=float)
+        std_arr = X_live["roll_std_14"].to_numpy(dtype=float)
+        q20_pred = np.maximum(1.0, mean_arr - 0.84 * std_arr)
+        q50_pred = np.maximum(1.0, mean_arr)
+        q85_pred = np.maximum(q50_pred, mean_arr + 1.04 * std_arr)
+    else:
+        X_live_imp = pd.DataFrame(bundle["imputer"].transform(X_live), columns=FEATURE_COLS)
+        q20_pred = np.maximum(0.0, np.expm1(bundle["q20"].predict(X_live_imp)) * float(scales.get("q20", 1.0)))
+        q50_pred = np.maximum(0.0, np.expm1(bundle["q50"].predict(X_live_imp)) * float(scales.get("q50", 1.0)))
+        q85_pred = np.maximum(0.0, np.expm1(bundle["q85"].predict(X_live_imp)) * float(scales.get("q85", 1.0)))
 
     q20_pred = np.minimum(q20_pred, q50_pred)
     q85_pred = np.maximum(q85_pred, q50_pred)
