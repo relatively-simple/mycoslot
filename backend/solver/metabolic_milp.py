@@ -15,6 +15,7 @@ auditable warehouse slotting gate:
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +23,9 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 
 from backend.simulator.grid import SURGE_ZONE_CAPACITY_BAYS, SurgeBaySlot
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -77,6 +81,8 @@ def solve_metabolic_gate(
             "projected_surge_occupancy": len(occupied_bays),
             "total_net_gain_usd": 0.0,
             "solver_time_ms": 0.0,
+            "solver_optimal": True,
+            "solver_status": "TRIVIAL_EMPTY",
         }
 
     # Unique aisles among candidates for joint aisle-congestion soft penalty
@@ -214,13 +220,21 @@ def solve_metabolic_gate(
     bounds = Bounds(lb, ub)
 
     res = milp(c=c_obj, integrality=integrality, bounds=bounds, constraints=constraints)
+    solver_optimal = bool(res.success and res.x is not None)
+    solver_status = "OPTIMAL" if solver_optimal else f"FALLBACK_STATUS_{getattr(res, 'status', -1)}"
+    if not solver_optimal:
+        logger.error(
+            "Metabolic MILP solver failed (status=%s): %s",
+            getattr(res, "status", "unknown"),
+            getattr(res, "message", ""),
+        )
 
     tier1_moves: list[dict[str, Any]] = []
     tier2_moves: list[dict[str, Any]] = []
     evictions: list[dict[str, Any]] = []
     ledger: list[dict[str, Any]] = []
 
-    sol = res.x if res.success and res.x is not None else np.zeros(num_vars, dtype=float)
+    sol = res.x if solver_optimal else np.zeros(num_vars, dtype=float)
 
     for j, bay in enumerate(evictable_bays):
         if sol[2 * n + j] > 0.5:
@@ -250,7 +264,9 @@ def solve_metabolic_gate(
             tier2_moves.append(entry)
             total_net_gain += entry["net_gain_t2_usd"]
         else:
-            if entry["pre_block_reason"] == "ELIGIBLE":
+            if not solver_optimal and entry["pre_block_reason"] == "ELIGIBLE":
+                entry["decision"] = "SOLVER_FALLBACK_HOLD"
+            elif entry["pre_block_reason"] == "ELIGIBLE":
                 entry["decision"] = "BLOCKED_CAP_OR_BAY_LIMIT"
             else:
                 entry["decision"] = entry["pre_block_reason"]
@@ -285,4 +301,6 @@ def solve_metabolic_gate(
         "projected_surge_occupancy": len(occupied_bays) - len(evictions) + len(tier1_moves) + len(tier2_moves),
         "total_net_gain_usd": round(total_net_gain, 2),
         "solver_time_ms": elapsed_ms,
+        "solver_optimal": solver_optimal,
+        "solver_status": solver_status,
     }

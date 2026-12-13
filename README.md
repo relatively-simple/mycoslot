@@ -13,18 +13,11 @@ app_port: 7860
 
 ---
 
-## Free Public Hosting (No Credit Card Required)
+## Live Web Deployment
 
-This repository is pre-configured for **Hugging Face Spaces (Docker SDK — Free CPU Basic: 2 vCPU, 16 GB RAM, automatic HTTPS)**:
-
-1. Create a free account at [huggingface.co/join](https://huggingface.co/join) (no credit card needed).
-2. Open [huggingface.co/new-space](https://huggingface.co/new-space) → name it `mycoslot` → select **Docker (Blank)** → **Free CPU Basic** → **Create Space**.
-3. Push this repository directly to your Space (or connect via GitHub Actions):
-   ```bash
-   git remote add hf https://huggingface.co/spaces/<YOUR_HF_USERNAME>/mycoslot
-   git push hf main
-   ```
-4. Within ~2–3 minutes, your live HTTPS app is online at `https://<YOUR_HF_USERNAME>-mycoslot.hf.space` (including full rear-camera phone QR scanning at `/scan`).
+- **Production HTTPS URL (FastAPI Cloud Free Tier):** `https://nexus-61613aff.fastapicloud.dev`
+- **Automated CI/CD:** `.github/workflows/deploy.yml` runs `python -m pytest tests/ -q` before pushing updates live on every commit to `main`.
+- **Optional Security Environment Variables:** `MYCOSLOT_ADMIN_TOKEN` (protects mutating admin routes via `X-Admin-Token` when set), `MYCOSLOT_CORS_ORIGINS` (restricts allowed CORS origins), `MYCOSLOT_DB_PATH` (explicit SQLite path), and `GEMINI_MODEL` (defaults to `gemini-2.5-flash`).
 
 ---
 
@@ -34,12 +27,12 @@ This repository is pre-configured for **Hugging Face Spaces (Docker SDK — Free
    - **Your Warehouse** → **Your Stock** (demo stock, CSV upload, or direct table entry) → **Floor Map** (starter templates or paintable 20×16 grid) → **Shelf Access** (1-sided vs. 2-sided picking faces, blocked-shelf detection, and heavy/light rack levels) → **Ready to Arrange**.
    - Includes a one-click **Reset Setup** option in the sidebar to restart from Slide 1 cleanly before demos.
 2. **Hybrid Demand & Surroundings AI**
-   - **LightGBM Quantiles (`Q20 / Q50 / Q85`)** with chronological validation tuning and conformal scaling for established SKUs.
-   - **Algorithmic Exponential Smoothing (`EWMA`)** automatic cold-start fallback for newly added custom items (with explicit UI notice).
-   - **Read-Only Gemini 2.0 Flash + Live Sri Lankan News RSS & 14-Day Open-Meteo Weather** (with automatic offline fallback) handling both seasonal order surges and intake cuts (such as reducing umbrella intake ahead of sustained sunny weather).
+   - **LightGBM Quantiles (`Q20 / Q50 / Q85`)** trained across 20 Sri Lankan FMCG & seasonal categories (on a calibrated synthetic annual benchmark dataset when proprietary WMS history isn't loaded), fed with live SQLite / uploaded Flow CSV category lags and conformal scaling.
+   - **Single-Period Exponential Blend (`alpha = 0.35`)** automatic cold-start fallback for newly added custom items without ML history (with explicit UI notice).
+   - **Read-Only Gemini 2.5 Flash (configurable via `GEMINI_MODEL`) + Live Sri Lankan News RSS & 14-Day Open-Meteo Weather** (with automatic statistical fallback and prompt-injection delimiters) handling both seasonal order surges and intake cuts (such as reducing umbrella intake ahead of sustained sunny weather).
 3. **0-1 MILP Cost-Gate, Dual-Graph `A*` Routing & Cooler Batching**
-   - Keeps **94% of core racks fixed** while staging high-ROI movers onto accessible front Surge Shelves (`scipy.optimize.milp`), enforcing strict cold-chain isolation.
-   - Routes forklifts along wide lanes (`Dual-Command Loops`) and human pickers through narrow shortcuts (`0` aisle conflicts), consolidating chilled picks into `3–4` sealed cooler-door batches per shift.
+   - Preserves most core back racks statically while staging high-ROI movers onto accessible front Surge Shelves (`scipy.optimize.milp` with configurable labor, move, and net-ROI `tau` thresholds + currency toggle `1 USD = 300 LKR`), enforcing strict cold-chain isolation.
+   - Routes forklifts along wide lanes (`Dual-Command Loops`) and human pickers through narrow shortcuts across duration-aware staggered windows, consolidating chilled picks into `1–4` sealed cooler-door batches scaled to actual chilled workload.
 4. **Live Phone QR Scanner (`/scan`) & Real-Time Stock Sync**
    - Rear-camera QR scanning (`RECEIVE +Stock` / `DISPATCH -Stock`) writes directly to SQLite (WAL mode) and auto-updates desktop stock balances, ABC fast-sellers, expected stock to buy, and Bell recommendation alerts every 2.5 seconds.
    - *Note:* Live mobile rear-camera access on `/scan` requires HTTPS (provided automatically when deployed via Render / Railway / HTTPS proxy).

@@ -9,17 +9,23 @@ unstructured operational alerts.
 from __future__ import annotations
 
 import ctypes
+from datetime import date as dt_date
 import json
+import logging
 from pathlib import Path
 import site
 from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
+import sklearn
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+
+
+logger = logging.getLogger(__name__)
 
 
 def _import_lightgbm() -> Any:
@@ -203,6 +209,7 @@ def train_and_audit_models(
     y_val_log = np.log1p(np.maximum(0.0, y_val))
 
     naive_test_pred = np.maximum(0.0, test_df["lag_7"].fillna(0.0).to_numpy(dtype=float))
+    ma7_test_pred = np.maximum(0.0, test_df["roll_mean_7"].fillna(test_df["lag_7"].fillna(0.0)).to_numpy(dtype=float))
 
     ridge_pipe = Pipeline(
         [
@@ -313,6 +320,7 @@ def train_and_audit_models(
     models_benchmark = []
     for label, preds in [
         ("Seasonal Naive (Lag-7)", naive_test_pred),
+        ("7-Day Moving Average", ma7_test_pred),
         ("Ridge GLM (Log-Linear)", ridge_test_pred),
         ("LightGBM Q50 (MycoSlot)", q50_t),
     ]:
@@ -409,15 +417,24 @@ def load_trained_forecasters(models_dir: Path = DEFAULT_MODELS_DIR) -> dict[str,
         _MODEL_CACHE[key] = bundle
         return bundle
     try:
+        imputer = joblib.load(models_dir / "imputer.joblib")
+        trained_sk = getattr(imputer, "_sklearn_version", None)
+        if trained_sk and trained_sk != sklearn.__version__:
+            logger.warning(
+                "Model bundle sklearn version %s differs from runtime %s — monitor predictions.",
+                trained_sk,
+                sklearn.__version__,
+            )
         bundle = {
             "fallback": False,
-            "imputer": joblib.load(models_dir / "imputer.joblib"),
+            "imputer": imputer,
             "q20": joblib.load(models_dir / "lgb_q20.joblib"),
             "q50": joblib.load(models_dir / "lgb_q50.joblib"),
             "q85": joblib.load(models_dir / "lgb_q85.joblib"),
             "scales": scales,
         }
-    except Exception:
+    except Exception as exc:
+        logger.warning("Could not load LightGBM bundle (%s); using statistical quantile fallback.", exc.__class__.__name__)
         bundle = {"fallback": True, "scales": scales}
     _MODEL_CACHE[key] = bundle
     return bundle
@@ -469,7 +486,11 @@ def predict_live_family_forecasts(
         precip = float(wx.get("precip_mm", 5.0))
         temp_c = float(wx.get("temp_max_c", 30.0))
         monsoon_intensity = round(float(min(1.0, precip / 60.0)), 3)
-        is_wknd = 1 if ((day_idx + 1) % 7 in {5, 6}) else 0
+        raw_date = str(wx.get("date", ""))[:10]
+        try:
+            is_wknd = 1 if dt_date.fromisoformat(raw_date).weekday() in {5, 6} else 0
+        except ValueError:
+            is_wknd = 1 if ((day_idx + 1) % 7 in {5, 6}) else 0
         is_fest = 1 if festival_active else 0
 
         for fam, fam_code in FAMILY_CODES.items():
@@ -677,11 +698,16 @@ def forecast_cold_start_sku(
     horizon_analysis: dict[str, Any] | None = None,
     min_payback_days: int = 4,
 ) -> dict[str, Any]:
-    """Pure algorithmic Exponential Smoothing (EWMA) fallback for cold-start/custom SKUs."""
+    """Single-period exponential blend fallback for cold-start/custom SKUs."""
     alpha = 0.35
     base = max(0.5, float(sku_record.get("base_daily_demand", 8.0)))
-    scanned_out = max(0.0, float(sku_record.get("scanned_out_today", 0)))
-    ewma_base = (1.0 - alpha) * base + alpha * max(base, scanned_out)
+    raw_scanned_out = sku_record.get("scanned_out_today", 0)
+    scanned_out = max(0.0, float(raw_scanned_out or 0.0))
+    # Blend symmetrically when live scan telemetry exists rather than max() upward-only ratcheting
+    if scanned_out > 0:
+        ewma_base = (1.0 - alpha) * base + alpha * scanned_out
+    else:
+        ewma_base = base
 
     fam = str(sku_record.get("family", "")).upper()
     hz = horizon_analysis or {}

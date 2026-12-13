@@ -149,3 +149,38 @@ def test_templates_sealed_cold_rooms_zero_blocked_and_multilayer_racks():
     assert cell["needs_forklift"] is True
     assert cell["forklift_mismatch"] is True  # East neighbor col 11 is HUMAN_PATH
     assert res["summary"]["forklift_mismatch_count"] >= 1
+
+
+def test_qr_dispatch_prevents_phantom_stock_ratchet_and_deduplicates():
+    import pytest
+    from backend.db.database import get_inventory_records, get_recent_scans
+
+    init_db()
+    reset_inventory_from_parquet()
+    recs = {r["sku_id"]: r for r in get_inventory_records()}
+    target_sku = "LK-B-3000"
+    orig_stock = int(recs[target_sku]["stock_qty"])
+    orig_base_demand = float(recs[target_sku]["base_daily_demand"])
+
+    # 1. Duplicate client_scan_id must be ignored idempotently
+    first = record_qr_scan(target_sku, "DISPATCH", 6, client_scan_id="scan-dedupe-1")
+    dup = record_qr_scan(target_sku, "DISPATCH", 6, client_scan_id="scan-dedupe-1")
+    assert first["qty"] == 6
+    assert dup.get("deduplicated") is True
+    assert dup["new_stock_qty"] == first["new_stock_qty"]
+
+    # 2. base_daily_demand in SQLite is NOT permanently ratcheted upward
+    recs_after = {r["sku_id"]: r for r in get_inventory_records()}
+    assert float(recs_after[target_sku]["base_daily_demand"]) == orig_base_demand
+
+    # 3. Over-dispatching logs only available stock (no phantom units), then rejects empty stock
+    big = record_qr_scan(target_sku, "DISPATCH", orig_stock + 500)
+    assert big["new_stock_qty"] == 0
+    assert big["qty"] == orig_stock - 6
+    with pytest.raises(ValueError, match="current live stock is 0"):
+        record_qr_scan(target_sku, "DISPATCH", 5)
+
+    # 4. get_recent_scans clamps negative limits safely
+    assert len(get_recent_scans(limit=-1)["recent_scans"]) >= 1
+
+    reset_inventory_from_parquet()

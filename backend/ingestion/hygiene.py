@@ -351,6 +351,29 @@ def parse_annual_flow_csv(csv_bytes: bytes, filename: str = "annual_flow.csv") -
     if stock_col:
         raw_df[stock_col] = pd.to_numeric(raw_df[stock_col], errors="coerce").fillna(0.0).clip(lower=0.0)
 
+    # Aggregate true trailing 14-day family lags from historical flow dates for LightGBM inference
+    family_lags: dict[str, dict[str, float]] = {}
+    if fam_col:
+        tmp_fam = raw_df[[date_col, fam_col, sold_col]].copy()
+        tmp_fam["_fam_norm"] = tmp_fam[fam_col].astype(str).str.strip().str.upper()
+        all_days = pd.date_range(tmp_fam[date_col].min(), tmp_fam[date_col].max(), freq="D")
+        grouped_fam = tmp_fam.groupby(["_fam_norm", date_col])[sold_col].sum()
+        for fam_name in tmp_fam["_fam_norm"].unique():
+            if not fam_name:
+                continue
+            fam_series = (
+                grouped_fam.loc[fam_name].reindex(all_days, fill_value=0.0).astype(float)
+                if fam_name in grouped_fam.index.get_level_values(0)
+                else pd.Series([0.0] * len(all_days), index=all_days)
+            )
+            family_lags[fam_name] = {
+                "lag_1": round(float(fam_series.iloc[-1]), 2),
+                "lag_7": round(float(fam_series.iloc[-7]) if len(fam_series) >= 7 else float(fam_series.mean()), 2),
+                "lag_14": round(float(fam_series.iloc[-14]) if len(fam_series) >= 14 else float(fam_series.mean()), 2),
+                "roll_mean_7": round(max(1.0, float(fam_series.tail(7).mean())), 2),
+                "roll_std_14": round(max(1.0, float(fam_series.tail(14).std(ddof=0))), 2),
+            }
+
     items_out: list[dict[str, Any]] = []
     categories_seen: set[str] = set()
     total_annual_sold = int(round(float(raw_df[sold_col].sum())))
@@ -426,5 +449,6 @@ def parse_annual_flow_csv(csv_bytes: bytes, filename: str = "annual_flow.csv") -
             "categories_covered": len(categories_seen),
             "total_annual_units_sold": total_annual_sold,
             "date_range": f"{min_date} to {max_date}" if min_date else "Full Year",
+            "family_lags": family_lags,
         },
     }

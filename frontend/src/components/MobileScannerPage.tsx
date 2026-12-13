@@ -24,13 +24,17 @@ export const MobileScannerPage: React.FC = () => {
   const actionRef = useRef(action);
   const qtyRef = useRef(qty);
   const lastScanTimeRef = useRef<number>(0);
+  const lastScannedCodeRef = useRef<string>('');
+  const inFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     actionRef.current = action;
+    lastScannedCodeRef.current = '';
   }, [action]);
 
   useEffect(() => {
     qtyRef.current = qty;
+    lastScannedCodeRef.current = '';
   }, [qty]);
 
   useEffect(() => {
@@ -55,24 +59,36 @@ export const MobileScannerPage: React.FC = () => {
     };
   }, []);
 
-  async function submitScan(rawCode: string) {
+  async function submitScan(rawCode: string, source: 'CAMERA' | 'MANUAL' = 'CAMERA') {
+    const cleanCode = rawCode.trim();
+    if (!cleanCode || inFlightRef.current) return;
+
+    const normKey = cleanCode.toUpperCase();
     const now = Date.now();
-    if (now - lastScanTimeRef.current < 1800) return;
+    if (source === 'CAMERA') {
+      if (now - lastScanTimeRef.current < 1500) return;
+      if (normKey === lastScannedCodeRef.current && now - lastScanTimeRef.current < 5500) return;
+    }
+
+    inFlightRef.current = true;
     lastScanTimeRef.current = now;
+    lastScannedCodeRef.current = normKey;
+    const clientScanId = `${now}-${Math.random().toString(36).slice(2, 8)}`;
 
     try {
       const res = await fetch('/api/qr/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sku_id: rawCode.trim(),
+          sku_id: cleanCode,
           action: actionRef.current,
           qty: qtyRef.current,
+          client_scan_id: clientScanId,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        setCameraError(json.detail || `Unrecognized QR code: ${rawCode}`);
+        setCameraError(json.detail || `Unrecognized QR code: ${cleanCode}`);
         return;
       }
       setCameraError(null);
@@ -80,6 +96,8 @@ export const MobileScannerPage: React.FC = () => {
       if (json.recent_scans) setRecentScans(json.recent_scans);
     } catch {
       setCameraError('Network error communicating with MycoSlot database.');
+    } finally {
+      inFlightRef.current = false;
     }
   }
 
@@ -177,7 +195,7 @@ export const MobileScannerPage: React.FC = () => {
   async function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!manualCode.trim()) return;
-    await submitScan(manualCode);
+    await submitScan(manualCode, 'MANUAL');
     setManualCode('');
   }
 

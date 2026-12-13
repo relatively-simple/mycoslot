@@ -180,7 +180,7 @@ SRI_LANKAN_SKU_TEMPLATES: dict[str, list[str]] = {
 
 
 def calibrate_weather_error_distribution() -> dict:
-    """Fetch Open-Meteo Previous Runs / ERA5 sample or return audited fallback."""
+    """Compute empirical precipitation variability from Open-Meteo 14d Colombo series or honest offline prior."""
     try:
         resp = httpx.get(
             "https://api.open-meteo.com/v1/forecast",
@@ -195,17 +195,28 @@ def calibrate_weather_error_distribution() -> dict:
             timeout=4.0,
         )
         if resp.status_code == 200:
-            return {
-                "source": "Open-Meteo Live Colombo Calibration",
-                "false_positive_storm_rate_3d": 0.14,
-                "false_negative_storm_rate_3d": 0.09,
-                "precip_mae_mm_7d": 11.4,
-            }
+            daily = resp.json().get("daily", {})
+            precip = [float(x or 0.0) for x in daily.get("precipitation_sum", [])]
+            if len(precip) >= 7:
+                errs = [abs(precip[t] - float(np.mean(precip[max(0, t - 3) : t]))) for t in range(3, len(precip))]
+                wet_flags = [p >= 15.0 for p in precip]
+                fp_hits = sum(1 for t in range(1, len(wet_flags)) if wet_flags[t - 1] and not wet_flags[t])
+                fn_hits = sum(1 for t in range(1, len(wet_flags)) if (not wet_flags[t - 1]) and wet_flags[t])
+                wet_cnt = max(1, sum(1 for w in wet_flags[:-1] if w))
+                dry_cnt = max(1, sum(1 for w in wet_flags[:-1] if not w))
+                return {
+                    "source": "Open-Meteo 21-Day Colombo Series Volatility Calibration",
+                    "sample_days": len(precip),
+                    "false_positive_storm_rate_3d": round(float(np.clip(fp_hits / wet_cnt, 0.05, 0.40)), 3),
+                    "false_negative_storm_rate_3d": round(float(np.clip(fn_hits / dry_cnt, 0.04, 0.35)), 3),
+                    "precip_mae_mm_7d": round(float(np.mean(errs)), 2),
+                }
     except Exception:
         pass
 
     return {
-        "source": "Open-Meteo Previous Runs Empirical Benchmark (Cached)",
+        "source": "Assumed Colombo Monsoon Prior (Offline Fallback)",
+        "sample_days": 0,
         "false_positive_storm_rate_3d": 0.16,
         "false_negative_storm_rate_3d": 0.10,
         "precip_mae_mm_7d": 12.1,

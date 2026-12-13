@@ -62,11 +62,13 @@ def test_api_error_handling_and_security():
     # 4. Non-existent recommendation -> 404
     assert client.post("/api/recommendations/999999/apply").status_code == 404
 
-    # 5. Gemini API key configuration never exposes raw secret back
+    # 5. Gemini API key configuration never exposes raw secret back and stays unverified until an API call succeeds
     secret = "test-secret-key-do-not-leak-123"
     r_set = client.post("/api/ai/config", json={"gemini_api_key": secret})
     assert r_set.status_code == 200
     assert r_set.json()["gemini_configured"] is True
+    assert r_set.json()["gemini_verified"] is False
+    assert r_set.json()["mode"] != "HYBRID_GEMINI"
     r_get = client.get("/api/ai/config")
     assert r_get.status_code == 200
     assert secret not in r_get.text
@@ -77,6 +79,23 @@ def test_api_error_handling_and_security():
     assert r_empty_csv.status_code == 400
     r_bad_csv = client.post("/api/upload-csv", files={"file": ("bad.csv", b"col1\n", "text/csv")})
     assert r_bad_csv.status_code == 400
+
+    # 7. Bounded /api/qr/recent limit rejects negative/excessive limits cleanly
+    assert client.get("/api/qr/recent", params={"limit": -1}).status_code == 422
+    assert client.get("/api/qr/recent", params={"limit": 5}).status_code == 200
+
+
+def test_optional_admin_token_enforced_when_configured(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setenv("MYCOSLOT_ADMIN_TOKEN", "judge-secret-token")
+    r_unauth = client.post("/api/ai/config", json={"gemini_api_key": ""})
+    assert r_unauth.status_code == 401
+    r_auth = client.post(
+        "/api/ai/config",
+        json={"gemini_api_key": ""},
+        headers={"X-Admin-Token": "judge-secret-token"},
+    )
+    assert r_auth.status_code == 200
 
 
 def test_all_weather_profiles_and_locations():

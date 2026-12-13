@@ -9,9 +9,10 @@ Manages:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -20,18 +21,28 @@ from typing import Any
 import pandas as pd
 
 
+logger = logging.getLogger(__name__)
+
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_PROCESSED = ROOT_DIR / "data" / "processed"
 
 
-def _resolve_db_path() -> Path:
+def _resolve_db_path() -> tuple[Path, bool]:
+    env_db = (os.getenv("MYCOSLOT_DB_PATH") or "").strip()
+    if env_db:
+        return Path(env_db), False
     default_dir = ROOT_DIR / "data"
     if default_dir.exists() and os.access(default_dir, os.W_OK):
-        return default_dir / "mycoslot.db"
-    return Path(tempfile.gettempdir()) / "mycoslot.db"
+        return default_dir / "mycoslot.db", False
+    fb = Path(tempfile.gettempdir()) / "mycoslot.db"
+    logger.warning(
+        "SQLite falling back to ephemeral temp directory: %s (set MYCOSLOT_DB_PATH for persistent storage)",
+        fb,
+    )
+    return fb, True
 
 
-DB_PATH = _resolve_db_path()
+DB_PATH, DB_IS_EPHEMERAL_FALLBACK = _resolve_db_path()
 
 GRID_ROWS = 16
 GRID_COLS = 20
@@ -733,12 +744,67 @@ def reset_full_setup() -> dict[str, Any]:
     return get_active_layout()
 
 
+def _ensure_today_scan_counters(conn: sqlite3.Connection, commit_if_reset: bool = True) -> str:
+    """Reset scanned_out_today / scanned_in_today cleanly when the UTC calendar date rolls over."""
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    row = conn.execute("SELECT value_json FROM app_kv_state WHERE key = 'scan_counters_date'").fetchone()
+    stored_date: str | None = None
+    if row:
+        try:
+            stored_date = json.loads(row["value_json"])
+        except Exception:
+            stored_date = None
+    if stored_date != today_utc:
+        conn.execute(
+            "UPDATE inventory_items SET scanned_out_today = 0, scanned_in_today = 0 "
+            "WHERE scanned_out_today != 0 OR scanned_in_today != 0"
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """
+            INSERT INTO app_kv_state (key, value_json, updated_at)
+            VALUES ('scan_counters_date', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+            """,
+            (json.dumps(today_utc), now_iso),
+        )
+        if commit_if_reset:
+            conn.commit()
+    return today_utc
+
+
 def get_inventory_records() -> list[dict[str, Any]]:
     init_db()
     conn = _get_conn()
     try:
+        _ensure_today_scan_counters(conn, commit_if_reset=True)
         rows = conn.execute("SELECT * FROM inventory_items").fetchall()
         return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def get_recent_family_dispatch_totals(days: int = 14) -> dict[str, list[float]]:
+    """Aggregate daily DISPATCH quantities per category from recent QR scan_events."""
+    init_db()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).strftime("%Y-%m-%d")
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT i.family AS family, substr(s.scanned_at, 1, 10) AS scan_day, SUM(s.qty) AS total_qty
+            FROM scan_events s
+            JOIN inventory_items i ON i.sku_id = s.sku_id
+            WHERE s.action = 'DISPATCH' AND substr(s.scanned_at, 1, 10) >= ?
+            GROUP BY i.family, scan_day
+            ORDER BY scan_day ASC
+            """,
+            (cutoff,),
+        ).fetchall()
+        by_fam: dict[str, list[float]] = {}
+        for r in rows:
+            by_fam.setdefault(str(r["family"]), []).append(float(r["total_qty"]))
+        return by_fam
     finally:
         conn.close()
 
@@ -861,8 +927,13 @@ def reset_inventory_from_parquet() -> None:
     init_db(force=True)
 
 
-def record_qr_scan(sku_id: str, action: str, qty: int = 12) -> dict[str, Any]:
-    """Process a real smartphone QR scan (RECEIVE or DISPATCH) in SQLite."""
+def record_qr_scan(
+    sku_id: str,
+    action: str,
+    qty: int = 12,
+    client_scan_id: str | None = None,
+) -> dict[str, Any]:
+    """Process a real smartphone QR scan (RECEIVE or DISPATCH) atomically in SQLite."""
     init_db()
     clean_id = sku_id.strip()
     if clean_id.upper().startswith("MYCO:"):
@@ -880,9 +951,47 @@ def record_qr_scan(sku_id: str, action: str, qty: int = 12) -> dict[str, Any]:
 
     conn = _get_conn()
     try:
+        conn.execute("BEGIN IMMEDIATE")
+        _ensure_today_scan_counters(conn, commit_if_reset=False)
+
         row = conn.execute("SELECT * FROM inventory_items WHERE sku_id = ?", (clean_id,)).fetchone()
         if row is None:
+            conn.rollback()
             raise KeyError(f"Unknown SKU ID scanned: {clean_id}")
+
+        clean_client_id = (client_scan_id or "").strip()
+        if clean_client_id:
+            kv_row = conn.execute(
+                "SELECT value_json FROM app_kv_state WHERE key = 'recent_client_scan_ids'"
+            ).fetchone()
+            recent_ids: list[str] = []
+            if kv_row:
+                try:
+                    loaded = json.loads(kv_row["value_json"])
+                    if isinstance(loaded, list):
+                        recent_ids = [str(x) for x in loaded]
+                except Exception:
+                    recent_ids = []
+            if clean_client_id in recent_ids:
+                conn.rollback()
+                return {
+                    "scan_id": 0,
+                    "sku_id": clean_id,
+                    "sku_name": row["sku_name"],
+                    "family": row["family"],
+                    "action": action_up,
+                    "qty": 0,
+                    "requested_qty": qty_i,
+                    "old_stock_qty": int(row["stock_qty"]),
+                    "new_stock_qty": int(row["stock_qty"]),
+                    "scanned_out_today": int(row["scanned_out_today"]),
+                    "scanned_in_today": int(row["scanned_in_today"]),
+                    "updated_daily_demand": round(
+                        0.75 * float(row["base_daily_demand"]) + 0.25 * float(row["scanned_out_today"]), 2
+                    ),
+                    "scanned_at": row["updated_at"],
+                    "deduplicated": True,
+                }
 
         old_stock = int(row["stock_qty"])
         old_demand = float(row["base_daily_demand"])
@@ -890,33 +999,47 @@ def record_qr_scan(sku_id: str, action: str, qty: int = 12) -> dict[str, Any]:
         old_in = int(row["scanned_in_today"])
 
         if action_up == "RECEIVE":
-            new_stock = old_stock + qty_i
-            new_in = old_in + qty_i
+            actual_qty = qty_i
+            new_stock = old_stock + actual_qty
+            new_in = old_in + actual_qty
             new_out = old_out
-            new_demand = old_demand
         else:
-            new_stock = max(0, old_stock - qty_i)
+            if old_stock <= 0:
+                conn.rollback()
+                raise ValueError(f"Cannot dispatch {clean_id}: current live stock is 0 units.")
+            actual_qty = min(qty_i, old_stock)
+            new_stock = old_stock - actual_qty
             new_in = old_in
-            new_out = old_out + qty_i
-            # Live outflow velocity dynamically lifts SKU's observed demand rate
-            new_demand = round(0.75 * old_demand + 0.25 * (old_demand + qty_i * 0.65), 2)
+            new_out = old_out + actual_qty
 
+        # Keep base_daily_demand un-ratcheted; blend today's daily total ephemerally at read/forecast time
+        observed_daily_demand = round(0.75 * old_demand + 0.25 * new_out, 2)
         now_iso = datetime.now(timezone.utc).isoformat()
         conn.execute(
             """
             UPDATE inventory_items
-            SET stock_qty = ?, base_daily_demand = ?, scanned_out_today = ?, scanned_in_today = ?, updated_at = ?
+            SET stock_qty = ?, scanned_out_today = ?, scanned_in_today = ?, updated_at = ?
             WHERE sku_id = ?
             """,
-            (new_stock, new_demand, new_out, new_in, now_iso, clean_id),
+            (new_stock, new_out, new_in, now_iso, clean_id),
         )
         cur = conn.execute(
             """
             INSERT INTO scan_events (sku_id, sku_name, action, qty, new_stock_qty, scanned_at)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (clean_id, row["sku_name"], action_up, qty_i, new_stock, now_iso),
+            (clean_id, row["sku_name"], action_up, actual_qty, new_stock, now_iso),
         )
+        if clean_client_id:
+            recent_ids.append(clean_client_id)
+            conn.execute(
+                """
+                INSERT INTO app_kv_state (key, value_json, updated_at)
+                VALUES ('recent_client_scan_ids', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                """,
+                (json.dumps(recent_ids[-32:]), now_iso),
+            )
         conn.commit()
         return {
             "scan_id": cur.lastrowid,
@@ -924,12 +1047,13 @@ def record_qr_scan(sku_id: str, action: str, qty: int = 12) -> dict[str, Any]:
             "sku_name": row["sku_name"],
             "family": row["family"],
             "action": action_up,
-            "qty": qty_i,
+            "qty": actual_qty,
+            "requested_qty": qty_i,
             "old_stock_qty": old_stock,
             "new_stock_qty": new_stock,
             "scanned_out_today": new_out,
             "scanned_in_today": new_in,
-            "updated_daily_demand": new_demand,
+            "updated_daily_demand": observed_daily_demand,
             "scanned_at": now_iso,
         }
     finally:
@@ -938,10 +1062,11 @@ def record_qr_scan(sku_id: str, action: str, qty: int = 12) -> dict[str, Any]:
 
 def get_recent_scans(limit: int = 20) -> dict[str, Any]:
     init_db()
+    safe_limit = max(1, min(200, int(limit)))
     conn = _get_conn()
     try:
         rows = conn.execute(
-            "SELECT * FROM scan_events ORDER BY id DESC LIMIT ?", (int(limit),)
+            "SELECT * FROM scan_events ORDER BY id DESC LIMIT ?", (safe_limit,)
         ).fetchall()
         total = conn.execute("SELECT COUNT(*) FROM scan_events").fetchone()[0]
         last_id = rows[0]["id"] if rows else 0
@@ -957,6 +1082,7 @@ def get_recent_scans(limit: int = 20) -> dict[str, Any]:
 def get_catalog_qr_samples(limit: int = 16) -> list[dict[str, Any]]:
     """Return representative SKUs across families for the desktop Product QR sheet."""
     init_db()
+    safe_limit = max(1, min(100, int(limit)))
     conn = _get_conn()
     try:
         rows = conn.execute(
@@ -966,7 +1092,7 @@ def get_catalog_qr_samples(limit: int = 16) -> list[dict[str, Any]]:
             ORDER BY (scanned_out_today * 5 + base_daily_demand) DESC
             LIMIT ?
             """,
-            (int(limit * 3),),
+            (safe_limit * 3,),
         ).fetchall()
         # Pick diverse families so demo covers Rain Gear, Cold Dairy, Fast Staples, etc.
         picked: list[dict[str, Any]] = []
@@ -982,7 +1108,7 @@ def get_catalog_qr_samples(limit: int = 16) -> list[dict[str, Any]]:
                     }
                 )
                 seen_fams[f] = seen_fams.get(f, 0) + 1
-            if len(picked) >= limit:
+            if len(picked) >= safe_limit:
                 break
         return picked
     finally:

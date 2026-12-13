@@ -17,6 +17,7 @@ import numpy as np
 from backend.db.database import (
     get_active_layout,
     get_inventory_records,
+    get_recent_family_dispatch_totals,
     get_recent_scans,
     sync_recommendations,
 )
@@ -111,6 +112,7 @@ def generate_live_warehouse_plan(
     c_move_usd: float = 3.0,
     tau_usd: float = 4.0,
     hygiene_summary: dict[str, Any] | None = None,
+    flow_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run live multi-factor AI forecasting, painted-grid A* MILP, fast-seller & reorder math."""
     # 1. Read active painted layout, 1-sided/2-sided shelf metadata & live inventory from SQLite
@@ -172,22 +174,42 @@ def generate_live_warehouse_plan(
         shock_families = parsed.affected_families
         shock_conf = parsed.calibrated_confidence_p
 
-    # 5. Load live SQLite inventory first so LightGBM uses real trailing velocity per family
+    # 5. Load live SQLite inventory + scan history + uploaded flow CSV lags so LightGBM sees real demand
     sku_records = get_inventory_records()
     fam_vel_stats: dict[str, list[float]] = {}
+    fam_out_today: dict[str, float] = {}
     for rec in sku_records:
         fam_vel_stats.setdefault(rec["family"], []).append(
-            float(rec["base_daily_demand"]) + float(rec.get("scanned_out_today", 0)) * 0.5
+            float(rec["base_daily_demand"]) + float(rec.get("scanned_out_today", 0)) * 0.25
         )
+        fam_out_today[rec["family"]] = fam_out_today.get(rec["family"], 0.0) + float(
+            rec.get("scanned_out_today", 0)
+        )
+    recent_scan_days = get_recent_family_dispatch_totals(days=14)
+    csv_family_lags = (flow_summary or {}).get("family_lags") or {}
+
     live_family_lags: dict[str, dict[str, float]] = {}
     for fam, defaults in DEFAULT_FAMILY_LAGS.items():
+        if fam in csv_family_lags and float(csv_family_lags[fam].get("roll_mean_7", 0.0)) > 0:
+            raw_lags = csv_family_lags[fam]
+            out_today = fam_out_today.get(fam, 0.0)
+            live_family_lags[fam] = {
+                "lag_1": round(max(1.0, float(raw_lags["lag_1"]) + out_today * 0.25), 1),
+                "lag_7": round(max(1.0, float(raw_lags["lag_7"])), 1),
+                "lag_14": round(max(1.0, float(raw_lags["lag_14"])), 1),
+                "roll_mean_7": round(max(1.0, float(raw_lags["roll_mean_7"]) + out_today * 0.05), 1),
+                "roll_std_14": round(max(1.0, float(raw_lags["roll_std_14"])), 1),
+            }
+            continue
         vels = fam_vel_stats.get(fam)
         if vels:
             mean_vel = max(1.0, float(np.mean(vels)))
-            # Scale LightGBM's category lags smoothly using live SQLite / uploaded CSV velocity ratio
-            scale = max(0.55, min(2.2, mean_vel / 30.0))
+            scan_hist = recent_scan_days.get(fam, [])
+            scan_lift = (float(np.mean(scan_hist)) * 0.04) if scan_hist else 0.0
+            # Scale LightGBM's category lags smoothly using live SQLite velocity + recent QR dispatches
+            scale = max(0.55, min(2.2, (mean_vel + scan_lift) / 30.0))
             live_family_lags[fam] = {
-                "lag_1": round(defaults["lag_1"] * scale, 1),
+                "lag_1": round(defaults["lag_1"] * scale + fam_out_today.get(fam, 0.0) * 0.25, 1),
                 "lag_7": round(defaults["lag_7"] * scale, 1),
                 "lag_14": round(defaults["lag_14"] * scale, 1),
                 "roll_mean_7": round(defaults["roll_mean_7"] * scale, 1),
@@ -740,7 +762,7 @@ def generate_live_warehouse_plan(
         "forecast_mode_notice": {
             "cold_start_sku_count": cold_start_count,
             "primary_model": "LightGBM Quantile ML (Q20/Q50/Q85)",
-            "fallback_algorithm": "Exponential Smoothing (EWMA)",
+            "fallback_algorithm": "Single-Period Exponential Blend (alpha=0.35 Cold-Start Heuristic)",
             "warning": (
                 f"Using Algorithmic Exponential Smoothing for {cold_start_count} new/custom item(s) without historical sales data. "
                 "LightGBM ML handles established items and takes over once scan history accumulates."

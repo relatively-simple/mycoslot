@@ -5,17 +5,21 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import csv
+import hmac
 import io
 import json
+import os
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.db.database import (
+    DB_IS_EPHEMERAL_FALLBACK,
     clear_kv_state,
     get_active_layout,
     get_catalog_qr_samples,
@@ -62,6 +66,28 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+_DEFAULT_CORS_ORIGINS = [
+    "https://nexus-61613aff.fastapicloud.dev",
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+]
+
+
+def _get_allowed_origins() -> list[str]:
+    raw = (os.getenv("MYCOSLOT_CORS_ORIGINS") or "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    return list(_DEFAULT_CORS_ORIGINS)
+
+
+def _verify_optional_admin_token(x_admin_token: Optional[str] = Header(default=None)) -> None:
+    expected = (os.getenv("MYCOSLOT_ADMIN_TOKEN") or "").strip()
+    if expected and not hmac.compare_digest(x_admin_token or "", expected):
+        raise HTTPException(status_code=401, detail="Valid X-Admin-Token header required.")
+
+
 app = FastAPI(
     title="MycoSlot — AI Warehouse Slotting, Stocking & Trip Optimizer",
     version="4.1.0",
@@ -71,9 +97,9 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_get_allowed_origins(),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Admin-Token"],
 )
 
 
@@ -141,6 +167,7 @@ class PhoneQRScanRequest(BaseModel):
     sku_id: str
     action: str = Field(pattern="^(RECEIVE|DISPATCH)$")
     qty: int = Field(default=12, ge=1, le=500)
+    client_scan_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class ApproveShiftRequest(BaseModel):
@@ -151,13 +178,13 @@ class ApproveShiftRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    init_db()
     return {
         "status": "ok",
         "service": "MycoSlot AI Warehouse Optimizer",
         "models_ready": (DATA_PROCESSED / "models" / "lgb_q50.joblib").exists(),
         "data_ready": (DATA_PROCESSED / "sku_catalog.parquet").exists(),
         "frontend_built": (FRONTEND_DIST / "index.html").exists(),
+        "db_ephemeral_fallback": DB_IS_EPHEMERAL_FALLBACK,
     }
 
 
@@ -187,7 +214,7 @@ def api_get_layout_templates() -> dict[str, Any]:
 
 
 @app.post("/api/layout")
-def api_save_layout(req: SaveLayoutRequest) -> dict[str, Any]:
+def api_save_layout(req: SaveLayoutRequest, _: None = Depends(_verify_optional_admin_token)) -> dict[str, Any]:
     try:
         saved = save_layout(
             grid=req.grid,
@@ -244,7 +271,7 @@ def api_get_ai_config() -> dict[str, Any]:
 
 
 @app.post("/api/ai/config")
-def api_set_ai_config(req: AIConfigRequest) -> dict[str, Any]:
+def api_set_ai_config(req: AIConfigRequest, _: None = Depends(_verify_optional_admin_token)) -> dict[str, Any]:
     return set_gemini_api_key(req.gemini_api_key)
 
 
@@ -267,6 +294,7 @@ def api_plan(req: LivePlanRequest) -> dict[str, Any]:
         c_move_usd=req.c_move_usd,
         tau_usd=req.tau_usd,
         hygiene_summary=hstate.get("hygiene_summary"),
+        flow_summary=hstate.get("flow_summary"),
     )
     plan["active_csv_filename"] = hstate.get("filename")
     plan["flow_analysis_summary"] = hstate.get("flow_summary")
@@ -276,7 +304,12 @@ def api_plan(req: LivePlanRequest) -> dict[str, Any]:
 @app.post("/api/qr/scan")
 def api_qr_scan(req: PhoneQRScanRequest) -> dict[str, Any]:
     try:
-        result = record_qr_scan(sku_id=req.sku_id, action=req.action, qty=req.qty)
+        result = record_qr_scan(
+            sku_id=req.sku_id,
+            action=req.action,
+            qty=req.qty,
+            client_scan_id=req.client_scan_id,
+        )
         recent = get_recent_scans(limit=15)
         return {**result, **recent}
     except KeyError as exc:
@@ -286,12 +319,12 @@ def api_qr_scan(req: PhoneQRScanRequest) -> dict[str, Any]:
 
 
 @app.get("/api/qr/recent")
-def api_qr_recent(limit: int = 15) -> dict[str, Any]:
+def api_qr_recent(limit: int = Query(default=15, ge=1, le=200)) -> dict[str, Any]:
     return get_recent_scans(limit=limit)
 
 
 @app.get("/api/qr/catalog-codes")
-def api_qr_catalog_codes(limit: int = 16) -> dict[str, Any]:
+def api_qr_catalog_codes(limit: int = Query(default=16, ge=1, le=100)) -> dict[str, Any]:
     return {"items": get_catalog_qr_samples(limit=limit)}
 
 
@@ -326,6 +359,7 @@ def _apply_csv_bytes(raw_bytes: bytes, filename: str, params: LivePlanRequest) -
             c_move_usd=params.c_move_usd,
             tau_usd=params.tau_usd,
             hygiene_summary=None,
+            flow_summary=parsed_flow["flow_summary"],
         )
         plan["active_csv_filename"] = filename
         plan["flow_analysis_summary"] = parsed_flow["flow_summary"]
@@ -380,6 +414,7 @@ async def api_upload_csv(
     weather_profile: str = "live",
     festival_promo_active: bool = False,
     max_rearrangements: int = 8,
+    _: None = Depends(_verify_optional_admin_token),
 ) -> dict[str, Any]:
     raw_bytes = await file.read(MAX_UPLOAD_CSV_BYTES + 1)
     if len(raw_bytes) > MAX_UPLOAD_CSV_BYTES:
@@ -390,7 +425,7 @@ async def api_upload_csv(
         festival_promo_active=festival_promo_active,
         max_rearrangements=max_rearrangements,
     )
-    return _apply_csv_bytes(raw_bytes, file.filename or "uploaded_stock.csv", params)
+    return await run_in_threadpool(_apply_csv_bytes, raw_bytes, file.filename or "uploaded_stock.csv", params)
 
 
 @app.post("/api/load-sample-csv/{sample_name}")
@@ -457,12 +492,15 @@ def api_export_purchase_plan_csv(
 ) -> PlainTextResponse:
     """Export the live Demand-Based Box/Case Purchasing Plan as a downloadable CSV."""
     sig_list = [s.strip() for s in active_signal_ids.split(",") if s.strip()] if active_signal_ids is not None else None
+    hstate = _get_hygiene_state()
     plan = generate_live_warehouse_plan(
         location_id=location_id,
         weather_profile=weather_profile,
         festival_promo_active=festival_promo_active,
         active_signal_ids=sig_list,
         operational_note=operational_note,
+        hygiene_summary=hstate.get("hygiene_summary"),
+        flow_summary=hstate.get("flow_summary"),
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -511,14 +549,17 @@ def api_export_purchase_plan_csv(
 
 
 @app.post("/api/reset-inventory")
-def api_reset_inventory(req: LivePlanRequest) -> dict[str, Any]:
+def api_reset_inventory(
+    req: LivePlanRequest,
+    _: None = Depends(_verify_optional_admin_token),
+) -> dict[str, Any]:
     clear_kv_state("hygiene_state")
     reset_inventory_from_parquet()
     return api_plan(req)
 
 
 @app.post("/api/setup/reset")
-def api_reset_setup() -> dict[str, Any]:
+def api_reset_setup(_: None = Depends(_verify_optional_admin_token)) -> dict[str, Any]:
     """Reset layout, stock, scans, and alerts to fresh first-time onboarding state."""
     clear_kv_state()
     reset_full_setup()
@@ -526,7 +567,10 @@ def api_reset_setup() -> dict[str, Any]:
 
 
 @app.post("/api/shift/approve")
-def api_approve_shift(req: ApproveShiftRequest) -> dict[str, Any]:
+def api_approve_shift(
+    req: ApproveShiftRequest,
+    _: None = Depends(_verify_optional_admin_token),
+) -> dict[str, Any]:
     rec = {
         "shift_id": req.shift_id,
         "supervisor_name": req.supervisor_name,

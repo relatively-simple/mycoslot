@@ -37,6 +37,19 @@
       ]
     },
     {
+      "model": "7-Day Moving Average",
+      "mae": 35.0399,
+      "mae_ci95": [
+        33.2813,
+        36.7393
+      ],
+      "wape_pct": 22.07,
+      "wape_ci95_pct": [
+        21.11,
+        23.25
+      ]
+    },
+    {
       "model": "Ridge GLM (Log-Linear)",
       "mae": 60.0567,
       "mae_ci95": [

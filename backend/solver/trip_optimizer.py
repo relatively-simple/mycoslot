@@ -13,6 +13,7 @@ Uses the user's painted 20x16 factory grid from SQLite:
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from backend.simulator.grid import DSP_COORDS, RCV_COORDS
@@ -26,9 +27,9 @@ from backend.simulator.grid_pathfinder import (
 from backend.simulator.routing import WALK_SPEED_MPS
 
 
-def _format_window_label(slot_idx: int) -> str:
+def _format_window_label(slot_idx: int, span_slots: int = 1) -> str:
     start_min = 8 * 60 + slot_idx * 15
-    end_min = start_min + 15
+    end_min = start_min + 15 * max(1, span_slots)
     return f"{start_min // 60:02d}:{start_min % 60:02d}–{end_min // 60:02d}:{end_min % 60:02d}"
 
 
@@ -304,21 +305,26 @@ def build_efficient_trip_plan(
     for trip in forklift_loops:
         needed = set(trip["aisles_locked"])
         is_direct = trip.get("trip_type") == "DIRECT_INBOUND_CHAIN"
+        span_slots = max(1, math.ceil(float(trip.get("duration_min", 10.0)) / 15.0))
         slot = 0
         while True:
-            used = window_aisles.get(slot, set())
-            dock_ok = (not is_direct) or (window_inbound_count.get(slot, 0) < 2)
-            if not (needed & used) and dock_ok:
-                window_aisles.setdefault(slot, set()).update(needed)
-                window_cells.setdefault(slot, set()).update(tuple(rc) for rc in trip.get("cells_used", []))
-                if is_direct:
-                    window_inbound_count[slot] = window_inbound_count.get(slot, 0) + 1
+            slot_range = range(slot, slot + span_slots)
+            aisles_ok = all(not (needed & window_aisles.get(s, set())) for s in slot_range)
+            dock_ok = (not is_direct) or all(window_inbound_count.get(s, 0) < 2 for s in slot_range)
+            if aisles_ok and dock_ok:
+                trip_cells = {tuple(rc) for rc in trip.get("cells_used", [])}
+                for s in slot_range:
+                    window_aisles.setdefault(s, set()).update(needed)
+                    window_cells.setdefault(s, set()).update(trip_cells)
+                    if is_direct:
+                        window_inbound_count[s] = window_inbound_count.get(s, 0) + 1
                 break
             slot += 1
         t_copy = dict(trip)
         t_copy.pop("cells_used", None)
         t_copy["window_slot"] = slot
-        t_copy["time_window"] = _format_window_label(slot)
+        t_copy["span_slots"] = span_slots
+        t_copy["time_window"] = _format_window_label(slot, span_slots)
         t_copy["congestion_wait_min"] = 0.0
         scheduled_forklifts.append(t_copy)
 
@@ -328,15 +334,6 @@ def build_efficient_trip_plan(
         stops_raw = w["stops"]  # (x, y, aisle_id, label)
         aisles_locked = sorted({int(s[2]) for s in stops_raw if int(s[2]) > 0})
 
-        # Pick first window with zero aisle conflict; pass active forklift cells so human routes around them!
-        slot = 0
-        while True:
-            if not (set(aisles_locked) & window_aisles.get(slot, set())):
-                window_aisles.setdefault(slot, set()).update(aisles_locked)
-                break
-            slot += 1
-
-        busy_fl = window_cells.get(slot, set())
         ordered = sorted(stops_raw, key=lambda s: (int(s[2]), float(s[1])))[:6]
         human_stops = [(dsp_rc[0], dsp_rc[1], "DSP Cart Start")]
         for sx, sy, _sa, slbl in ordered:
@@ -344,10 +341,29 @@ def build_efficient_trip_plan(
             human_stops.append((rc[0], rc[1], slbl))
         human_stops.append((dsp_rc[0], dsp_rc[1], "DSP Dropoff"))
 
+        # Estimate travel duration so multi-slot tours lock all occupied windows cleanly
+        _, est_dist_m, _ = _chain_human_segments(grid, human_stops, shelf_meta=shelf_meta)
+        est_dur = round(est_dist_m / (WALK_SPEED_MPS * 60.0) + 3.5, 1)
+        span_slots = max(1, math.ceil(est_dur / 15.0))
+
+        slot = 0
+        while True:
+            slot_range = range(slot, slot + span_slots)
+            if all(not (set(aisles_locked) & window_aisles.get(s, set())) for s in slot_range):
+                for s in slot_range:
+                    window_aisles.setdefault(s, set()).update(aisles_locked)
+                break
+            slot += 1
+
+        busy_fl: set[tuple[int, int]] = set()
+        for s in range(slot, slot + span_slots):
+            busy_fl.update(window_cells.get(s, set()))
         waypoints, dist_m, touched_human = _chain_human_segments(
             grid, human_stops, busy_forklift_cells=busy_fl, shelf_meta=shelf_meta
         )
-        window_cells.setdefault(slot, set()).update(touched_human)
+        for s in range(slot, slot + span_slots):
+            window_cells.setdefault(s, set()).update(touched_human)
+        duration_min = round(dist_m / (WALK_SPEED_MPS * 60.0) + 3.5, 1)
         picker_routes.append(
             {
                 "trip_id": f"PK-{idx:02d}",
@@ -357,27 +373,34 @@ def build_efficient_trip_plan(
                 "aisles_locked": aisles_locked,
                 "waypoints": waypoints,
                 "distance_m": dist_m,
-                "duration_min": round(dist_m / (WALK_SPEED_MPS * 60.0) + 3.5, 1),
+                "duration_min": duration_min,
                 "window_slot": slot,
-                "time_window": _format_window_label(slot),
+                "span_slots": span_slots,
+                "time_window": _format_window_label(slot, span_slots),
                 "congestion_wait_min": 0.0,
             }
         )
 
-    # Verify zero simultaneous aisle conflicts
+    # Verify zero simultaneous aisle conflicts across full spanned slots
     aisle_conflicts = 0
     seen_per_window: dict[int, set[int]] = {}
     for st in scheduled_forklifts + picker_routes:
-        w_id = st["window_slot"]
-        used = seen_per_window.setdefault(w_id, set())
-        for a in st["aisles_locked"]:
-            if a in used:
-                aisle_conflicts += 1
-            used.add(a)
+        w_id = int(st["window_slot"])
+        sp = int(st.get("span_slots", 1))
+        for s in range(w_id, w_id + sp):
+            used = seen_per_window.setdefault(s, set())
+            for a in st["aisles_locked"]:
+                if a in used:
+                    aisle_conflicts += 1
+                used.add(a)
 
-    # 4. Batched Cooler-Door Entries routed strictly through painted COOLER_DOOR
-    unbatched_door_openings = max(len(chilled_order_lines) + len(cold_front_staging), 18)
-    num_batches = 3 if len(chilled_order_lines) <= 24 else 4
+    # 4. Batched Cooler-Door Entries routed strictly through painted COOLER_DOOR (scaled to real chilled demand)
+    raw_chilled_events = len(chilled_order_lines) + len(cold_front_staging)
+    unbatched_door_openings = max(2, raw_chilled_events)
+    num_batches = min(
+        4,
+        max(1, min(unbatched_door_openings - 1, math.ceil(unbatched_door_openings / 6))),
+    )
     batch_times = ["08:30–08:42", "10:45–10:57", "13:15–13:27", "15:30–15:42"][:num_batches]
     chunk_size = max(1, (len(chilled_order_lines) + num_batches - 1) // num_batches)
 
