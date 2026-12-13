@@ -3,7 +3,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 frontend/node_modules/
-frontend/dist/
 data/raw/
 data/mycoslot.db
 data/mycoslot.db-shm
