@@ -1,4 +1,4 @@
-import{r as yc}from"./vendor-icons-B3Nvdi6s.js";var hi={exports:{}},ve={},yi={exports:{}},gi={};/**
+import{r as yc}from"./vendor-icons-xQHzqaeb.js";var hi={exports:{}},ve={},yi={exports:{}},gi={};/**
  * @license React
  * scheduler.production.min.js
  *

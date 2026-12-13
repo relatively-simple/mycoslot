@@ -67,11 +67,89 @@ def list_locations() -> list[dict[str, Any]]:
             "location_id": loc["location_id"],
             "name": loc["name"],
             "region": loc["region"],
+            "country": "Sri Lanka",
             "lat": loc["lat"],
             "lon": loc["lon"],
         }
         for loc in WAREHOUSE_LOCATIONS.values()
     ]
+
+
+def search_locations(query: str) -> list[dict[str, Any]]:
+    """Search preset Sri Lankan hubs + Open-Meteo global geocoding for any city/town/address."""
+    q = (query or "").strip()
+    if not q:
+        return list_locations()
+
+    q_lower = q.lower()
+    matches: list[dict[str, Any]] = [
+        loc
+        for loc in list_locations()
+        if q_lower in loc["name"].lower() or q_lower in loc["region"].lower()
+    ]
+    seen_coords = {(round(m["lat"], 2), round(m["lon"], 2)) for m in matches}
+
+    try:
+        resp = httpx.get(
+            "https://geocoding-api.open-meteo.com/v1/search",
+            params={"name": q, "count": 6, "language": "en", "format": "json"},
+            timeout=3.5,
+        )
+        if resp.status_code == 200:
+            for item in resp.json().get("results", []) or []:
+                lat = round(float(item["latitude"]), 4)
+                lon = round(float(item["longitude"]), 4)
+                if (round(lat, 2), round(lon, 2)) in seen_coords:
+                    continue
+                seen_coords.add((round(lat, 2), round(lon, 2)))
+                city = str(item.get("name", q)).strip()
+                admin = str(item.get("admin1") or "").strip()
+                country = str(item.get("country") or "").strip()
+                region = ", ".join(p for p in (admin, country) if p) or "Global"
+                clean_label = f"{city}, {country}" if country and country.lower() not in city.lower() else city
+                safe_label = clean_label.replace(":", " ").strip()
+                matches.append(
+                    {
+                        "location_id": f"custom:{lat}:{lon}:{safe_label}",
+                        "name": clean_label,
+                        "region": region,
+                        "country": country,
+                        "lat": lat,
+                        "lon": lon,
+                    }
+                )
+    except Exception:
+        pass
+
+    return matches[:8]
+
+
+def resolve_location_spec(location_id: str) -> dict[str, Any]:
+    """Resolve either a preset hub ID or a 'custom:<lat>:<lon>:<name>' string."""
+    if location_id in WAREHOUSE_LOCATIONS:
+        return WAREHOUSE_LOCATIONS[location_id]
+
+    if isinstance(location_id, str) and location_id.startswith("custom:"):
+        parts = location_id.split(":", 3)
+        if len(parts) >= 3:
+            try:
+                lat = float(parts[1])
+                lon = float(parts[2])
+                label = parts[3].strip() if len(parts) > 3 and parts[3].strip() else f"Location ({lat:.2f}, {lon:.2f})"
+                base_fallback = WAREHOUSE_LOCATIONS["colombo_kelaniya"]
+                return {
+                    "location_id": location_id,
+                    "name": label,
+                    "region": "Custom GPS Coordinates",
+                    "lat": lat,
+                    "lon": lon,
+                    "fallback_precip": list(base_fallback["fallback_precip"]),
+                    "fallback_temp": list(base_fallback["fallback_temp"]),
+                }
+            except ValueError:
+                pass
+
+    return WAREHOUSE_LOCATIONS["colombo_kelaniya"]
 
 
 def _classify_risk(precip_mm: float, temp_max_c: float) -> str:
@@ -210,7 +288,7 @@ def fetch_location_weather(
     """Fetch 14-day Open-Meteo weather and analyze forward-horizon persistence."""
     import time
 
-    loc = WAREHOUSE_LOCATIONS.get(location_id, WAREHOUSE_LOCATIONS["colombo_kelaniya"])
+    loc = resolve_location_spec(location_id)
     days: list[dict[str, Any]] = []
     live_api = False
     source_label = "Open-Meteo Cached Regional Weather Profile"

@@ -25,6 +25,7 @@ import {
   StockSummary,
   WarehouseLocation,
 } from '../types';
+import { LocationPicker } from './LocationPicker';
 import { MycoSlotLogo } from './MycoSlotLogo';
 
 interface Props {
@@ -146,10 +147,10 @@ export const SetupWizard: React.FC<Props> = ({
   const [brush, setBrush] = useState<string>('FORKLIFT_PATH');
   const [painting, setPainting] = useState(false);
 
-  // Slide 4: Shelf Access Model
-  const [shelfMeta, setShelfMeta] = useState<Record<string, { open_sides?: string[]; access_mode?: string; tier?: string }>>(
-    () => ({ ...initialShelfMeta })
-  );
+  // Slide 4: Shelf Access & Vertical Layers Model
+  const [shelfMeta, setShelfMeta] = useState<
+    Record<string, { open_sides?: string[]; access_mode?: string; layers?: number; tier?: string }>
+  >(() => ({ ...initialShelfMeta }));
   const [shelfModel, setShelfModel] = useState<{
     shelves: Record<string, ShelfCellModel>;
     summary: ShelfModelSummary;
@@ -323,6 +324,7 @@ export const SetupWizard: React.FC<Props> = ({
         ...(shelfMeta[selectedShelfKey] || {}),
         open_sides: nextSides,
         access_mode: nextSides.length === 0 ? 'BLOCKED' : nextSides.length === 1 ? 'ONE_SIDED' : 'TWO_SIDED',
+        layers: current.layers ?? 2,
         tier: current.tier,
       },
     };
@@ -346,6 +348,7 @@ export const SetupWizard: React.FC<Props> = ({
         ...(shelfMeta[selectedShelfKey] || {}),
         open_sides: nextSides,
         access_mode: mode,
+        layers: current.layers ?? 2,
         tier: current.tier,
       },
     };
@@ -353,7 +356,7 @@ export const SetupWizard: React.FC<Props> = ({
     runShelfAnalyze(nextMeta);
   }
 
-  function setTierForSelected(tier: 'HEAVY_BASE' | 'STANDARD_MID' | 'FRAGILE_TOP') {
+  function setLayersForSelected(layers: number) {
     if (!selectedShelfKey || !shelfModel?.shelves[selectedShelfKey]) return;
     const current = shelfModel.shelves[selectedShelfKey];
     const nextMeta = {
@@ -361,9 +364,25 @@ export const SetupWizard: React.FC<Props> = ({
       [selectedShelfKey]: {
         ...(shelfMeta[selectedShelfKey] || {}),
         open_sides: current.open_sides,
-        tier,
+        layers,
+        tier: layers >= 3 ? 'HEAVY_BASE' : 'STANDARD_MID',
       },
     };
+    setShelfMeta(nextMeta);
+    runShelfAnalyze(nextMeta);
+  }
+
+  function applyLayersToAllShelves(layers: number) {
+    if (!shelfModel?.shelves) return;
+    const nextMeta = { ...shelfMeta };
+    for (const [k, s] of Object.entries(shelfModel.shelves)) {
+      nextMeta[k] = {
+        ...(nextMeta[k] || {}),
+        open_sides: s.open_sides,
+        layers,
+        tier: layers >= 3 ? 'HEAVY_BASE' : 'STANDARD_MID',
+      };
+    }
     setShelfMeta(nextMeta);
     runShelfAnalyze(nextMeta);
   }
@@ -503,27 +522,18 @@ export const SetupWizard: React.FC<Props> = ({
                   />
                 </label>
 
-                <label className="space-y-1.5 block">
+                <div className="space-y-1.5 block">
                   <span className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5 text-emerald-400" />
-                    Location City (for live weather &amp; news)
+                    Location City (search any city or select hub)
                   </span>
-                  <select
+                  <LocationPicker
                     value={locationId}
-                    onChange={(e) => setLocationId(e.target.value)}
-                    className="w-full rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
-                  >
-                    {locations.length > 0 ? (
-                      locations.map((loc) => (
-                        <option key={loc.location_id} value={loc.location_id}>
-                          {loc.name}
-                        </option>
-                      ))
-                    ) : (
-                      <option value="colombo_kelaniya">Colombo / Kelaniya Distribution Centre</option>
-                    )}
-                  </select>
-                </label>
+                    locations={locations}
+                    onChange={setLocationId}
+                    variant="wizard"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -1075,6 +1085,9 @@ export const SetupWizard: React.FC<Props> = ({
 
                       <div className="space-y-1.5">
                         <div className="text-xs font-medium text-zinc-300">Access Type</div>
+                        <p className="text-[11px] text-zinc-400">
+                          Only sides bordering an aisle can be picked from.
+                        </p>
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
@@ -1124,33 +1137,64 @@ export const SetupWizard: React.FC<Props> = ({
                         </div>
                       </div>
 
-                      <div className="space-y-1.5">
-                        <div className="text-xs font-medium text-zinc-300">Weight &amp; Rack Level</div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {[
-                            { id: 'HEAVY_BASE', label: 'Heavy Floor' },
-                            { id: 'STANDARD_MID', label: 'Mid Shelf' },
-                            { id: 'FRAGILE_TOP', label: 'Light Top' },
-                          ].map((t) => (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => setTierForSelected(t.id as 'HEAVY_BASE' | 'STANDARD_MID' | 'FRAGILE_TOP')}
-                              className={`rounded-lg border py-1.5 text-[11px] font-medium ${
-                                selectedShelf.tier === t.id
-                                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                                  : 'border-white/10 bg-white/5 text-zinc-400'
-                              }`}
-                            >
-                              {t.label}
-                            </button>
-                          ))}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-zinc-300">Rack Height (Vertical Layers)</span>
+                          <span className="text-[10px] font-mono text-zinc-400">
+                            {(selectedShelf.layers ?? 2) >= 2 ? 'Forklift required (2+ layers)' : 'Hand-pick only (1 layer)'}
+                          </span>
                         </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {[
+                            { count: 1, label: '1 Layer', hint: 'Walk-in hand-pick' },
+                            { count: 2, label: '2 Layers', hint: 'Low rack • Forklift' },
+                            { count: 3, label: '3 Layers', hint: 'Pallet rack • Forklift' },
+                            { count: 4, label: '4 Layers', hint: 'High-bay • Forklift' },
+                          ].map((lyr) => {
+                            const currLayers = selectedShelf.layers ?? (selectedShelf.forklift_accessible ? 2 : 1);
+                            const active = currLayers === lyr.count;
+                            return (
+                              <button
+                                key={lyr.count}
+                                type="button"
+                                onClick={() => setLayersForSelected(lyr.count)}
+                                className={`rounded-lg border px-2.5 py-1.5 text-left transition ${
+                                  active
+                                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                                    : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25'
+                                }`}
+                              >
+                                <div className="text-[11px] font-semibold">{lyr.label}</div>
+                                <div className="text-[10px] text-zinc-400">{lyr.hint}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyLayersToAllShelves(
+                              selectedShelf.layers ?? (selectedShelf.forklift_accessible ? 2 : 1)
+                            )
+                          }
+                          className="w-full rounded-lg border border-white/10 bg-white/5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-emerald-400/50 hover:text-white"
+                        >
+                          Apply {selectedShelf.layers ?? (selectedShelf.forklift_accessible ? 2 : 1)}-Layer Height to All Shelves
+                        </button>
                       </div>
                     </>
                   ) : (
                     <div className="text-xs text-zinc-400 py-8 text-center">
-                      Click any shelf cell on the map to view or change its 1-sided / 2-sided picking sides.
+                      Click any shelf cell on the map to view or change its 1-sided / 2-sided picking sides and rack layers.
+                    </div>
+                  )}
+
+                  {shelfModel && (shelfModel.summary.forklift_mismatch_count ?? 0) > 0 && (
+                    <div className="rounded-lg border border-amber-400/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 flex items-start gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                      <span>
+                        {shelfModel.summary.forklift_mismatch_count} multi-layer rack(s) border a narrow Human Path only. Multi-layer racks require a wide Forklift Path or should be set to 1 Layer.
+                      </span>
                     </div>
                   )}
 

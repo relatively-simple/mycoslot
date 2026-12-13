@@ -64,48 +64,51 @@ def _make_blank_grid() -> list[list[str]]:
 
 def _build_standard_urban_dc() -> list[list[str]]:
     g = _make_blank_grid()
-    # Receiving & Dispatch docks on West wall
+    # Receiving & Dispatch docks on West perimeter wall (opening onto c=1 dock spine)
+    g[2][0] = "DOCK_IN"
     g[3][0] = "DOCK_IN"
-    g[4][0] = "DOCK_IN"
     g[12][0] = "DOCK_OUT"
     g[13][0] = "DOCK_OUT"
 
-    # Wide Forklift main spine & cross-aisles
+    # West dock loading apron (c=1 continuous north-south) & South-West spine (c=2)
     for r in range(1, 15):
         g[r][1] = "FORKLIFT_PATH"
+    for r in range(7, 15):
         g[r][2] = "FORKLIFT_PATH"
+
+    # Main horizontal Forklift cross-aisles (r=7 and r=14 across floor)
     for c in range(1, 19):
-        g[1][c] = "FORKLIFT_PATH"
-        g[8][c] = "FORKLIFT_PATH"
+        g[7][c] = "FORKLIFT_PATH"
         g[14][c] = "FORKLIFT_PATH"
 
-    # Forklift parking / charging bay
-    g[14][2] = "FORKLIFT_HOME"
+    # Forklift parking / charging bay adjacent to dispatch apron
+    g[14][1] = "FORKLIFT_HOME"
 
-    # Cold Room (North-West quadrant) with insulated wall & explicit Cooler Door
-    for r in range(2, 7):
+    # Cold Room (North-West quadrant): 100% enclosed by outer wall r=0 + interior walls c=2, c=7, r=6
+    for r in range(1, 6):
+        g[r][2] = "WALL"
+        g[r][7] = "WALL"
         for c in range(3, 7):
             g[r][c] = "COLD_STORAGE"
-    for r in range(2, 7):
-        g[r][7] = "WALL"
-    for c in range(3, 8):
-        g[7][c] = "WALL"
-    g[7][5] = "COOLER_DOOR"
+    for c in range(2, 8):
+        g[6][c] = "WALL"
+    # Single sealed Cooler Door facing directly onto wide Forklift cross-aisle r=7
+    g[6][5] = "COOLER_DOOR"
 
-    # Near-Dispatch Quick-Pick Shelf Block (South-West quadrant)
+    # Near-Dispatch Quick-Pick Shelf Zone (South-West quadrant): 2-deep racks, 0 blocked cells
+    for c in range(2, 8):
+        g[8][c] = "FORKLIFT_PATH"
+        g[13][c] = "FORKLIFT_PATH"
     for r in range(9, 13):
-        for c in range(3, 6):
+        for c in (3, 4):
             g[r][c] = "SHELF"
-    for r in range(9, 14):
-        g[r][6] = "FORKLIFT_PATH"
-
-    # Narrow Human-Only walkway separating front & back zones
-    for r in range(2, 14):
-        if r != 8:
-            g[r][7] = "HUMAN_PATH" if g[r][7] != "WALL" else "WALL"
-    g[8][7] = "FORKLIFT_PATH"
-    for r in range(9, 14):
+        g[r][5] = "FORKLIFT_PATH"
+        g[r][6] = "SHELF"
         g[r][7] = "HUMAN_PATH"
+
+    # North perimeter aisle above back storage racks (c=8..18)
+    for c in range(8, 19):
+        g[1][c] = "FORKLIFT_PATH"
 
     # Back Storage Aisles: alternate SHELF, FORKLIFT_PATH (wide), and HUMAN_PATH (narrow shortcuts)
     col_roles = {
@@ -122,11 +125,11 @@ def _build_standard_urban_dc() -> list[list[str]]:
         18: "SHELF",
     }
     for r in range(2, 14):
-        if r == 8:
+        if r == 7:
             continue
         for c, role in col_roles.items():
-            if r == 5 and role == "SHELF":
-                # Narrow human cross-shortcut through mid back racks
+            if r in (4, 10) and role == "SHELF":
+                # Narrow human cross-shortcuts cutting across long back racks
                 g[r][c] = "HUMAN_PATH"
             else:
                 g[r][c] = role
@@ -135,28 +138,35 @@ def _build_standard_urban_dc() -> list[list[str]]:
 
 def _build_l_shaped_factory() -> list[list[str]]:
     g = _build_standard_urban_dc()
-    # Block North-East corner with structural L-wall
+    # Structural North-East L-wall obstacle (cold room in NW remains 100% sealed)
     for r in range(1, 7):
-        for c in range(14, 19):
+        for c in range(15, 19):
             g[r][c] = "WALL"
-    # Ensure continuous forklift perimeter around the L-wall
-    for r in range(1, 8):
+    # Keep wide forklift perimeter clean around the L-wall (c=13 & cross-aisle r=7)
+    for r in range(1, 7):
         g[r][13] = "FORKLIFT_PATH"
+    for c in range(1, 19):
+        g[7][c] = "FORKLIFT_PATH"
     return g
 
 
 def _build_cold_heavy_depot() -> list[list[str]]:
     g = _build_standard_urban_dc()
-    # Expand Cold Room deeper to col 9 and put 2 Cooler Doors
-    for r in range(2, 7):
+    # Expanded North Cold Room (c=3..9): 100% enclosed by outer wall r=0 + interior walls c=2, c=10, r=6
+    for r in range(1, 6):
+        g[r][2] = "WALL"
+        g[r][10] = "WALL"
         for c in range(3, 10):
             g[r][c] = "COLD_STORAGE"
-        g[r][10] = "WALL"
-    for c in range(3, 11):
-        g[7][c] = "WALL"
-    g[7][5] = "COOLER_DOOR"
-    g[7][8] = "COOLER_DOOR"
-    g[1][10] = "FORKLIFT_PATH"
+    for c in range(2, 11):
+        g[6][c] = "WALL"
+    # Two sealed Cooler Doors opening onto the main Forklift cross-aisle r=7
+    g[6][5] = "COOLER_DOOR"
+    g[6][8] = "COOLER_DOOR"
+    # Wide Forklift aisle right outside East Cold Wall (c=11) so shelves at c=12 stay 2-sided
+    for r in range(1, 14):
+        if r != 7:
+            g[r][11] = "FORKLIFT_PATH"
     return g
 
 
@@ -165,7 +175,7 @@ def get_layout_templates() -> list[dict[str, Any]]:
         {
             "template_id": "standard_urban_dc",
             "name": "Standard 8,000 m² Urban DC",
-            "description": "West docks, NW Cold Room + Cooler Door, wide forklift spines & narrow human shortcuts.",
+            "description": "West docks, sealed NW Cold Room + Cooler Door, wide forklift spines & 0 blocked bays.",
             "rows": GRID_ROWS,
             "cols": GRID_COLS,
             "cell_size_m": CELL_SIZE_M,
@@ -174,7 +184,7 @@ def get_layout_templates() -> list[dict[str, Any]]:
         {
             "template_id": "l_shaped_factory",
             "name": "L-Shaped Manufacturing Warehouse",
-            "description": "Structural NE wall obstacle forcing dynamic forklift & picker detours.",
+            "description": "Sealed NW Cold Room + structural NE L-wall forcing realistic forklift & picker detours.",
             "rows": GRID_ROWS,
             "cols": GRID_COLS,
             "cell_size_m": CELL_SIZE_M,
@@ -183,7 +193,7 @@ def get_layout_templates() -> list[dict[str, Any]]:
         {
             "template_id": "cold_heavy_depot",
             "name": "Cold-Heavy Perishable Depot",
-            "description": "Expanded refrigerated room with dual cooler doors and fast ambient staging.",
+            "description": "Expanded sealed Cold Room with dual cooler doors opening onto main forklift cross-aisle.",
             "rows": GRID_ROWS,
             "cols": GRID_COLS,
             "cell_size_m": CELL_SIZE_M,

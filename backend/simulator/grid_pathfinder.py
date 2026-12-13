@@ -53,6 +53,8 @@ def analyze_shelf_access(
     blocked_cells: list[str] = []
     forklift_accessible_count = 0
     human_only_count = 0
+    multi_layer_count = 0
+    forklift_mismatch_count = 0
     cold_cells_count = 0
     cooler_doors_count = 0
     usable_pick_faces = 0
@@ -117,7 +119,23 @@ def analyze_shelf_access(
             elif eff_open and human_only:
                 human_only_count += 1
 
-            tier = str(override.get("tier", "STANDARD_MID"))
+            raw_layers = override.get("layers")
+            if raw_layers is not None:
+                try:
+                    layers = max(1, min(4, int(raw_layers)))
+                except (TypeError, ValueError):
+                    layers = 2 if forklift_ok else 1
+            else:
+                layers = 2 if forklift_ok else 1
+
+            needs_forklift = layers >= 2
+            forklift_mismatch = bool(needs_forklift and (not forklift_ok) and len(eff_open) > 0)
+            if needs_forklift:
+                multi_layer_count += 1
+            if forklift_mismatch:
+                forklift_mismatch_count += 1
+
+            tier = str(override.get("tier", "HEAVY_BASE" if layers >= 3 else "STANDARD_MID"))
             if tier not in {"HEAVY_BASE", "STANDARD_MID", "FRAGILE_TOP"}:
                 tier = "STANDARD_MID"
 
@@ -128,6 +146,9 @@ def analyze_shelf_access(
                 "open_sides": eff_open,
                 "auto_open_sides": auto_open,
                 "forklift_accessible": forklift_ok,
+                "layers": layers,
+                "needs_forklift": needs_forklift,
+                "forklift_mismatch": forklift_mismatch,
                 "tier": tier,
             }
 
@@ -141,6 +162,8 @@ def analyze_shelf_access(
             "blocked_cells": blocked_cells,
             "forklift_accessible_count": forklift_accessible_count,
             "human_only_count": human_only_count,
+            "multi_layer_count": multi_layer_count,
+            "forklift_mismatch_count": forklift_mismatch_count,
             "cold_cells_count": cold_cells_count,
             "cooler_doors_count": cooler_doors_count,
             "usable_pick_faces": usable_pick_faces,

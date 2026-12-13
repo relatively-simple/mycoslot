@@ -5,7 +5,6 @@ import {
   CloudSun,
   Grid,
   Layers,
-  MapPin,
   Moon,
   Package,
   Printer,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react';
 import { DataAndWeatherPanel } from './components/DataAndWeatherPanel';
 import { FloorLayoutAndTripsMap } from './components/FloorLayoutAndTripsMap';
+import { LocationPicker } from './components/LocationPicker';
 import { MycoSlotLogo } from './components/MycoSlotLogo';
 import { PhoneConnectModal } from './components/PhoneConnectModal';
 import { RecommendationsDrawer } from './components/RecommendationsDrawer';
@@ -414,25 +414,13 @@ export function App() {
             <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
               {NAV_ITEMS.find((i) => i.id === activePage)?.label}
             </h2>
-            <div className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2.5 py-1 text-xs">
-              <MapPin className="h-3.5 w-3.5 text-emerald-500" />
-              <select
-                id="hub-location-select"
-                name="location_id"
+            <div className="hidden sm:block">
+              <LocationPicker
                 value={locationId}
-                onChange={(e) => setLocationId(e.target.value)}
-                className="bg-transparent font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none max-w-[180px] xl:max-w-xs truncate"
-              >
-                {locations.length > 0 ? (
-                  locations.map((loc) => (
-                    <option key={loc.location_id} value={loc.location_id} className="bg-white dark:bg-zinc-900">
-                      {loc.name}
-                    </option>
-                  ))
-                ) : (
-                  <option value="colombo_kelaniya">Colombo / Kelaniya Distribution Centre</option>
-                )}
-              </select>
+                locations={locations}
+                onChange={setLocationId}
+                variant="topbar"
+              />
             </div>
           </div>
 

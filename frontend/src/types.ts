@@ -4,6 +4,7 @@ export interface WarehouseLocation {
   location_id: string;
   name: string;
   region: string;
+  country?: string;
   lat: number;
   lon: number;
 }
@@ -94,6 +95,9 @@ export interface ShelfCellModel {
   open_sides: Array<'N' | 'S' | 'E' | 'W'>;
   auto_open_sides: Array<'N' | 'S' | 'E' | 'W'>;
   forklift_accessible: boolean;
+  layers?: number;
+  needs_forklift?: boolean;
+  forklift_mismatch?: boolean;
   tier: 'HEAVY_BASE' | 'STANDARD_MID' | 'FRAGILE_TOP';
 }
 
@@ -105,6 +109,8 @@ export interface ShelfModelSummary {
   blocked_cells: string[];
   forklift_accessible_count: number;
   human_only_count: number;
+  multi_layer_count?: number;
+  forklift_mismatch_count?: number;
   cold_cells_count: number;
   cooler_doors_count: number;
   usable_pick_faces: number;

@@ -32,7 +32,7 @@ from backend.db.database import (
     upsert_inventory_table_items,
 )
 from backend.ingestion.hygiene import is_annual_flow_csv, parse_and_audit_csv, parse_annual_flow_csv
-from backend.sensing.colombo_live import list_locations
+from backend.sensing.colombo_live import list_locations, search_locations
 from backend.sensing.live_ai_planner import generate_live_warehouse_plan
 from backend.sensing.llm_surroundings_agent import get_ai_engine_status, set_gemini_api_key
 from backend.sensing.news_rss_agent import fetch_live_sri_lanka_news
@@ -145,6 +145,11 @@ def health() -> dict[str, Any]:
 @app.get("/api/locations")
 def get_locations() -> dict[str, Any]:
     return {"locations": list_locations()}
+
+
+@app.get("/api/locations/search")
+def api_search_locations(q: str = "") -> dict[str, Any]:
+    return {"locations": search_locations(q)}
 
 
 @app.get("/api/news")

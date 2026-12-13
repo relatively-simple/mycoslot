@@ -109,3 +109,43 @@ def test_shelf_access_modeling_1sided_2sided_and_api_flow():
     assert r_app.status_code == 200
     assert r_app.json()["status"] == "APPLIED"
     reset_inventory_from_parquet()
+
+
+def test_templates_sealed_cold_rooms_zero_blocked_and_multilayer_racks():
+    templates = get_layout_templates()
+    assert len(templates) == 3
+
+    for tpl in templates:
+        grid = tpl["grid"]
+        rows, cols = len(grid), len(grid[0])
+        # Every COLD_STORAGE cell must be 100% enclosed by COLD_STORAGE, WALL, or COOLER_DOOR
+        for r in range(rows):
+            for c in range(cols):
+                if grid[r][c] == "COLD_STORAGE":
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nr, nc = r + dr, c + dc
+                        assert 0 <= nr < rows and 0 <= nc < cols
+                        assert grid[nr][nc] in {"COLD_STORAGE", "WALL", "COOLER_DOOR"}, (
+                            f"{tpl['template_id']}: exposed COLD_STORAGE at ({r},{c}) -> ({nr},{nc})={grid[nr][nc]}"
+                        )
+                elif grid[r][c] == "COOLER_DOOR":
+                    nbrs = [grid[r + dr][c + dc] for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)) if 0 <= r + dr < rows and 0 <= c + dc < cols]
+                    assert "COLD_STORAGE" in nbrs and "FORKLIFT_PATH" in nbrs, (
+                        f"{tpl['template_id']}: COOLER_DOOR at ({r},{c}) should connect COLD_STORAGE and FORKLIFT_PATH"
+                    )
+
+        analysis = analyze_shelf_access(grid)
+        assert analysis["summary"]["blocked_count"] == 0, f"{tpl['template_id']} has blocked shelves"
+
+    # Multi-layer racks require forklift access; a 3-layer rack on a human-only aisle triggers forklift_mismatch
+    human_only_grid = [row[:] for row in templates[0]["grid"]]
+    # Find a shelf adjacent only to HUMAN_PATH (column 7 / 11 cross or row 4) or test explicit human-only override
+    res = analyze_shelf_access(
+        human_only_grid,
+        shelf_meta={"2,10": {"open_sides": ["E"], "access_mode": "ONE_SIDED", "layers": 3}},
+    )
+    cell = res["shelves"]["2,10"]
+    assert cell["layers"] == 3
+    assert cell["needs_forklift"] is True
+    assert cell["forklift_mismatch"] is True  # East neighbor col 11 is HUMAN_PATH
+    assert res["summary"]["forklift_mismatch_count"] >= 1

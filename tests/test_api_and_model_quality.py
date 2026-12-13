@@ -144,6 +144,18 @@ def test_annual_flow_csv_upload_and_box_level_purchase_plan():
     assert r_po.status_code == 200
     assert "Recommended_Boxes_To_Buy" in r_po.text
 
+    # 3b. Verify custom GPS / city search and weather resolution
+    r_search = client.get("/api/locations/search", params={"q": "Kandy"})
+    assert r_search.status_code == 200
+    assert any("Kandy" in loc["name"] for loc in r_search.json()["locations"])
+
+    r_custom = client.post(
+        "/api/plan",
+        json={"location_id": "custom:7.2008:79.8737:Negombo, Sri Lanka", "weather_profile": "live"},
+    )
+    assert r_custom.status_code == 200
+    assert r_custom.json()["location"]["location_name"] == "Negombo, Sri Lanka"
+
     # 4. Reset back to clean Slide 1 default state
     r_reset = client.post("/api/setup/reset")
     assert r_reset.status_code == 200
