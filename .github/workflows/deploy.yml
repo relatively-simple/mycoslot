@@ -23,7 +23,7 @@ jobs:
         with:
           version: "latest-known"
       - name: Run Backend Test Suite
-        run: uv run --python 3.11 --with-requirements requirements.txt --with pytest pytest tests/ -q
+        run: uv run --python 3.11 --with-requirements requirements.txt --with pytest python -m pytest tests/ -q
       - run: uv run --with "fastapi[standard]" --with fastapi-cloud-cli fastapi deploy
         env:
           FASTAPI_CLOUD_TOKEN: ${{ secrets.FASTAPI_CLOUD_TOKEN }}
