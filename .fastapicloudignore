@@ -16,3 +16,4 @@ data/mycoslot.db-wal
 .env
 *.log
 TEST_SUITE_PLAN.md
+mycoslot_codebase_pack.md

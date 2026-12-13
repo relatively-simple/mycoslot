@@ -12,8 +12,10 @@ import hashlib
 import json
 import os
 import time
-import urllib.request
 from typing import Any
+import httpx
+
+from backend.sensing.news_rss_agent import FACTOR_HEALTH_DENGUE_ALERT, FACTOR_SUPPLY_PORT_DELAY
 
 
 _RUNTIME_GEMINI_KEY: str | None = None
@@ -52,12 +54,16 @@ def set_gemini_api_key(key: str) -> dict[str, Any]:
     return get_ai_engine_status()
 
 
-def _get_effective_key() -> str | None:
+def get_effective_gemini_key() -> str | None:
     return _RUNTIME_GEMINI_KEY or (os.getenv("GEMINI_API_KEY") or "").strip() or None
 
 
+def _get_effective_key() -> str | None:
+    return get_effective_gemini_key()
+
+
 def get_ai_engine_status() -> dict[str, Any]:
-    key = _get_effective_key()
+    key = get_effective_gemini_key()
     return {
         "gemini_configured": bool(key),
         "mode": "HYBRID_GEMINI" if key else "STATISTICAL_LOCAL",
@@ -225,14 +231,14 @@ def _build_deterministic_brief(
 
     for sig in news_signals:
         ftype = sig.get("factor_type", "")
-        if ftype == "PORT_SUPPLY_DELAY":
+        if ftype == FACTOR_SUPPLY_PORT_DELAY and not any(a["family"] == "DRY_RATIONS" for a in adjustments):
             _add_adj(
                 "DRY_RATIONS",
                 "INCREASE_ORDER",
                 1.25,
                 f"Supply buffer added for local port bulletin: {sig.get('headline', '')[:60]}",
             )
-        elif ftype == "MOSQUITO_DENGUE_ALERT" and not any(a["family"] == "MOSQUITO_CARE" for a in adjustments):
+        elif ftype == FACTOR_HEALTH_DENGUE_ALERT and not any(a["family"] == "MOSQUITO_CARE" for a in adjustments):
             _add_adj(
                 "MOSQUITO_CARE",
                 "INCREASE_ORDER",
@@ -318,26 +324,23 @@ def _call_gemini_refine(
             ],
         },
     }
-    body = json.dumps(
-        {
-            "contents": [{"parts": [{"text": json.dumps(prompt_obj)}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "temperature": 0.2,
-                "maxOutputTokens": 450,
-            },
-        }
-    ).encode("utf-8")
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
-    req = urllib.request.Request(
+    payload = {
+        "contents": [{"parts": [{"text": json.dumps(prompt_obj)}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.2,
+            "maxOutputTokens": 450,
+        },
+    }
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+    resp = httpx.post(
         url,
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
+        json=payload,
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        timeout=8.0,
     )
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        raw = json.loads(resp.read().decode("utf-8"))
+    resp.raise_for_status()
+    raw = resp.json()
     text = raw["candidates"][0]["content"]["parts"][0]["text"]
     parsed = json.loads(text)
     if not isinstance(parsed, dict) or "executive_brief" not in parsed:

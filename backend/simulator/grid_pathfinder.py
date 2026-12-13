@@ -12,6 +12,7 @@ painted Dispatch Dock (DOCK_OUT).
 
 from __future__ import annotations
 
+from collections import deque
 import heapq
 from typing import Any
 
@@ -203,19 +204,29 @@ def extract_layout_features(
     shelf_model = analyze_shelf_access(grid, shelf_meta=shelf_meta)
     shelf_info_map = shelf_model["shelves"]
 
-    # Rank shelves by real A* distance, penalizing blocked or non-forklift shelves
+    # Rank shelves using a single reverse BFS from primary_dsp over FORKLIFT_WALKABLE cells
     primary_dsp = dock_out[0]
+    walkable_dists = reverse_walkable_distances_m(grid, primary_dsp, FORKLIFT_WALKABLE)
     ranked_shelves: list[tuple[float, tuple[int, int]]] = []
     for s_rc in shelves:
         info = shelf_info_map.get(f"{s_rc[0]},{s_rc[1]}", {})
         if info.get("access_mode") == "BLOCKED":
             ranked_shelves.append((9999.0, s_rc))
             continue
-        _, dist_m, _ = find_forklift_path(grid, s_rc, primary_dsp, shelf_meta=shelf_meta)
+        best_m: float | None = None
+        for side in info.get("open_sides", []) or []:
+            dr, dc = DIR_DELTAS.get(side, (0, 0))
+            nbr = (s_rc[0] + dr, s_rc[1] + dc)
+            if nbr in walkable_dists:
+                cand_m = walkable_dists[nbr] + CELL_SIZE_M
+                if best_m is None or cand_m < best_m:
+                    best_m = cand_m
+        if best_m is None:
+            _, best_m, _ = find_forklift_path(grid, s_rc, primary_dsp, shelf_meta=shelf_meta)
         bonus = -4.0 if info.get("access_mode") == "TWO_SIDED" else 0.0
         if not info.get("forklift_accessible", True):
             bonus += 35.0
-        ranked_shelves.append((dist_m + bonus, s_rc))
+        ranked_shelves.append((round(best_m, 1) + bonus, s_rc))
     ranked_shelves.sort(key=lambda pair: pair[0])
 
     surge_count = min(24, max(16, len(shelves) // 4)) if shelves else 0
@@ -235,6 +246,35 @@ def extract_layout_features(
         "back_shelf_rcs": back_shelves,
         "shelf_model": shelf_model,
     }
+
+
+def reverse_walkable_distances_m(
+    grid: list[list[str]],
+    target_rc: tuple[int, int],
+    walkable_set: set[str] | None = None,
+) -> dict[tuple[int, int], float]:
+    """Single O(R*C) reverse BFS returning shortest metric distance from target_rc to all walkable cells."""
+    rows = len(grid)
+    cols = len(grid[0]) if rows else 0
+    if not (0 <= target_rc[0] < rows and 0 <= target_rc[1] < cols):
+        return {}
+    walkable = walkable_set or FORKLIFT_WALKABLE
+    dists: dict[tuple[int, int], float] = {target_rc: 0.0}
+    q: deque[tuple[int, int]] = deque([target_rc])
+    while q:
+        r, c = q.popleft()
+        next_d = dists[(r, c)] + CELL_SIZE_M
+        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            nr, nc = r + dr, c + dc
+            if not (0 <= nr < rows and 0 <= nc < cols):
+                continue
+            nbr = (nr, nc)
+            if nbr in dists:
+                continue
+            if grid[nr][nc] in walkable:
+                dists[nbr] = next_d
+                q.append(nbr)
+    return dists
 
 
 def _allowed_prev_cells_for_shelf(
@@ -286,8 +326,10 @@ def _astar(
         xy = rc_to_xy(*start_rc)
         return [xy], 0.0, [start_rc]
 
+    min_step = CELL_SIZE_M * (0.92 if pref else 1.0)
+
     def h(rc: tuple[int, int]) -> float:
-        return (abs(rc[0] - goal_rc[0]) + abs(rc[1] - goal_rc[1])) * CELL_SIZE_M
+        return (abs(rc[0] - goal_rc[0]) + abs(rc[1] - goal_rc[1])) * min_step
 
     pq: list[tuple[float, float, tuple[int, int]]] = [(h(start_rc), 0.0, start_rc)]
     g_score: dict[tuple[int, int], float] = {start_rc: 0.0}

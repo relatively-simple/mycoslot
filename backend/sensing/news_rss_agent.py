@@ -21,10 +21,16 @@ GOOGLE_NEWS_LK_RSS = (
     "&hl=en-LK&gl=LK&ceid=LK:en"
 )
 
+FACTOR_MONSOON_ONSET = "MONSOON_SEASON_ONSET"
+FACTOR_SUPPLY_PORT_DELAY = "SUPPLY_PORT_DELAY"
+FACTOR_HEALTH_DENGUE_ALERT = "HEALTH_DENGUE_ALERT"
+FACTOR_FESTIVAL_CALENDAR = "FESTIVAL_POYA_CALENDAR"
+FACTOR_RETAIL_PROMO = "RETAIL_PROMO_SURGE"
+
 CACHED_FALLBACK_SIGNALS: list[dict[str, Any]] = [
     {
         "signal_id": "RSS-MONSOON-SEASON",
-        "factor_type": "MONSOON_SEASON_ONSET",
+        "factor_type": FACTOR_MONSOON_ONSET,
         "factor_label": "Seasonal Weather Outlook",
         "headline": "Dept. of Meteorology: Southwest Monsoon onset expected to bring 10-day sustained rains across Western & Sabaragamuwa provinces",
         "source": "Daily Mirror / Met Dept",
@@ -40,7 +46,7 @@ CACHED_FALLBACK_SIGNALS: list[dict[str, Any]] = [
     },
     {
         "signal_id": "RSS-PORT-DELAY",
-        "factor_type": "SUPPLY_PORT_DELAY",
+        "factor_type": FACTOR_SUPPLY_PORT_DELAY,
         "factor_label": "Port & Customs Lead-Time Risk",
         "headline": "Colombo Port container clearance & Kelaniya corridor congestion adds 2-day inbound lorry delay",
         "source": "EconomyNext / Port Logistics",
@@ -56,7 +62,7 @@ CACHED_FALLBACK_SIGNALS: list[dict[str, Any]] = [
     },
     {
         "signal_id": "RSS-DENGUE-MOH",
-        "factor_type": "HEALTH_DENGUE_ALERT",
+        "factor_type": FACTOR_HEALTH_DENGUE_ALERT,
         "factor_label": "Public Health Alert",
         "headline": "Ministry of Health flags high dengue risk across Colombo & Gampaha districts following intermittent rains",
         "source": "Ada Derana / Health Ministry",
@@ -72,7 +78,7 @@ CACHED_FALLBACK_SIGNALS: list[dict[str, Any]] = [
     },
     {
         "signal_id": "RSS-FESTIVE-POYA",
-        "factor_type": "FESTIVAL_POYA_CALENDAR",
+        "factor_type": FACTOR_FESTIVAL_CALENDAR,
         "factor_label": "Holiday & Retail Cycle",
         "headline": "Upcoming Poya & long-weekend travel triggers multi-day supermarket replenishment wave",
         "source": "Lankadeepa / Retail Trade",
@@ -102,7 +108,7 @@ def classify_news_headline(
     if any(k in low for k in ["port", "customs", "container", "ship", "freight", "fuel", "diesel", "highway", "landslide", "traffic", "strike"]):
         return {
             "signal_id": f"RSS-LIVE-{idx}",
-            "factor_type": "SUPPLY_PORT_DELAY",
+            "factor_type": FACTOR_SUPPLY_PORT_DELAY,
             "factor_label": "Supply & Port Lead-Time",
             "headline": headline,
             "source": source,
@@ -119,7 +125,7 @@ def classify_news_headline(
     if any(k in low for k in ["dengue", "mosquito", "epidemic", "health ministry", "moh"]):
         return {
             "signal_id": f"RSS-LIVE-{idx}",
-            "factor_type": "HEALTH_DENGUE_ALERT",
+            "factor_type": FACTOR_HEALTH_DENGUE_ALERT,
             "factor_label": "Public Health Demand",
             "headline": headline,
             "source": source,
@@ -136,7 +142,7 @@ def classify_news_headline(
     if any(k in low for k in ["avurudu", "vesak", "poya", "festival", "holiday", "new year", "school", "cricket"]):
         return {
             "signal_id": f"RSS-LIVE-{idx}",
-            "factor_type": "FESTIVAL_POYA_CALENDAR",
+            "factor_type": FACTOR_FESTIVAL_CALENDAR,
             "factor_label": "Holiday & Retail Cycle",
             "headline": headline,
             "source": source,
@@ -155,7 +161,7 @@ def classify_news_headline(
         persists = 7 if any(w in low for w in ["monsoon", "season", "advisory", "warning", "alert", "week", "flood"]) else 2
         return {
             "signal_id": f"RSS-LIVE-{idx}",
-            "factor_type": "MONSOON_SEASON_ONSET",
+            "factor_type": FACTOR_MONSOON_ONSET,
             "factor_label": "Weather Bulletin",
             "headline": headline,
             "source": source,
@@ -174,7 +180,7 @@ def classify_news_headline(
     if any(k in low for k in ["supermarket", "retail", "price", "inflation", "discount", "promo", "consumer"]):
         return {
             "signal_id": f"RSS-LIVE-{idx}",
-            "factor_type": "RETAIL_PROMO_SURGE",
+            "factor_type": FACTOR_RETAIL_PROMO,
             "factor_label": "Retail Market Signal",
             "headline": headline,
             "source": source,

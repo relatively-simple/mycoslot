@@ -12,11 +12,13 @@ warehouse floor execution:
 from __future__ import annotations
 
 import json
-import os
 import re
 from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, Field
+
+from backend.sensing.forecaster import FAMILY_CODES
+from backend.sensing.llm_surroundings_agent import get_effective_gemini_key
 
 
 class ShockAlertJSON(BaseModel):
@@ -224,30 +226,28 @@ def parse_shock_text(
     Uses Gemini API when GEMINI_API_KEY is configured, otherwise runs the
     deterministic offline classifier cleanly. Never exposes floor-write fields.
     """
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_key = get_effective_gemini_key() or ""
     if gemini_key:
         try:
+            allowed_fams = ", ".join(FAMILY_CODES.keys())
             prompt = (
                 "Extract a strictly read-only JSON logistics demand shock alert from this advisory. "
                 "Allowed event_category: MONSOON_STORM, HEATWAVE, FESTIVAL_SURGE, COOL_RAIN_SNAP, "
                 "ROAD_DISRUPTION, NONE. Allowed direction: UPWARD, DOWNWARD, NEUTRAL. "
-                "Allowed affected_families: RAIN_GEAR, MOSQUITO_CARE, HOT_BEVERAGES, INSTANT_NOODLES, "
-                "FESTIVE_BISCUITS, BOTTLED_WATER, DRY_RATIONS, CHILLED_DAIRY, COLD_BEVERAGES, FRESH_PRODUCE. "
+                f"Allowed affected_families: {allowed_fams}. "
                 "Allowed evidence_tier: OFFICIAL_WARNING, LOCAL_NEWS, RUMOR_LOW_CONF. "
                 "Return ONLY JSON with keys: event_category, direction, affected_families, horizon_days (1-14), "
                 "raw_signal_strength (0-1), evidence_tier, rationale.\n\n"
                 f"Headline: {headline}\nBody: {body_text}"
             )
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-2.0-flash:generateContent?key={gemini_key}"
-            )
+            url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
             resp = httpx.post(
                 url,
                 json={
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
                 },
+                headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
                 timeout=6.0,
             )
             if resp.status_code == 200:

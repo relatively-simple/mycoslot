@@ -129,8 +129,8 @@ def build_efficient_trip_plan(
     # 1. Dual-Command Forklift Loops routed along painted FORKLIFT_PATH cells
     for drop in drops:
         drop_rc = xy_to_rc(float(drop.get("target_x", 20.0)), float(drop.get("target_y", 14.0)), rows, cols)
-        _, d_out_m, _ = find_forklift_path(grid, rcv_rc, drop_rc)
-        _, d_ret_m, _ = find_forklift_path(grid, drop_rc, rcv_rc)
+        _, d_out_m, _ = find_forklift_path(grid, rcv_rc, drop_rc, shelf_meta=shelf_meta)
+        _, d_ret_m, _ = find_forklift_path(grid, drop_rc, rcv_rc, shelf_meta=shelf_meta)
         drop_single_dist = round(d_out_m + d_ret_m, 1)
         unoptimized_forklift_m += drop_single_dist
 
@@ -145,9 +145,9 @@ def build_efficient_trip_plan(
             pull_src_rc = xy_to_rc(float(pull.get("from_x", 70.0)), float(pull.get("from_y", 35.0)), rows, cols)
             pull_dst_rc = xy_to_rc(float(pull.get("target_x", 22.0)), float(pull.get("target_y", 16.0)), rows, cols)
 
-            _, p1_m, _ = find_forklift_path(grid, home_rc, pull_src_rc)
-            _, p2_m, _ = find_forklift_path(grid, pull_src_rc, pull_dst_rc)
-            _, p3_m, _ = find_forklift_path(grid, pull_dst_rc, home_rc)
+            _, p1_m, _ = find_forklift_path(grid, home_rc, pull_src_rc, shelf_meta=shelf_meta)
+            _, p2_m, _ = find_forklift_path(grid, pull_src_rc, pull_dst_rc, shelf_meta=shelf_meta)
+            _, p3_m, _ = find_forklift_path(grid, pull_dst_rc, home_rc, shelf_meta=shelf_meta)
             pull_single_dist = round(p1_m + p2_m + p3_m, 1)
             unoptimized_forklift_m += pull_single_dist
 
@@ -211,9 +211,9 @@ def build_efficient_trip_plan(
         p1 = remaining_pulls.pop(0)
         p1_src = xy_to_rc(float(p1.get("from_x", 70.0)), float(p1.get("from_y", 35.0)), rows, cols)
         p1_dst = xy_to_rc(float(p1.get("target_x", 22.0)), float(p1.get("target_y", 16.0)), rows, cols)
-        _, s1a, _ = find_forklift_path(grid, home_rc, p1_src)
-        _, s1b, _ = find_forklift_path(grid, p1_src, p1_dst)
-        _, s1c, _ = find_forklift_path(grid, p1_dst, home_rc)
+        _, s1a, _ = find_forklift_path(grid, home_rc, p1_src, shelf_meta=shelf_meta)
+        _, s1b, _ = find_forklift_path(grid, p1_src, p1_dst, shelf_meta=shelf_meta)
+        _, s1c, _ = find_forklift_path(grid, p1_dst, home_rc, shelf_meta=shelf_meta)
         single_1 = round(s1a + s1b + s1c, 1)
 
         if remaining_pulls:
@@ -225,17 +225,28 @@ def build_efficient_trip_plan(
             p2 = remaining_pulls.pop(best_idx)
             p2_src = xy_to_rc(float(p2.get("from_x", 70.0)), float(p2.get("from_y", 35.0)), rows, cols)
             p2_dst = xy_to_rc(float(p2.get("target_x", 22.0)), float(p2.get("target_y", 16.0)), rows, cols)
-            _, s2a, _ = find_forklift_path(grid, home_rc, p2_src)
-            _, s2b, _ = find_forklift_path(grid, p2_src, p2_dst)
-            _, s2c, _ = find_forklift_path(grid, p2_dst, home_rc)
+            _, s2a, _ = find_forklift_path(grid, home_rc, p2_src, shelf_meta=shelf_meta)
+            _, s2b, _ = find_forklift_path(grid, p2_src, p2_dst, shelf_meta=shelf_meta)
+            _, s2c, _ = find_forklift_path(grid, p2_dst, home_rc, shelf_meta=shelf_meta)
             single_2 = round(s2a + s2b + s2c, 1)
             unoptimized_forklift_m += single_1 + single_2
+
+            # Visit closer destination bay to p2_src first so both pallets are dropped cleanly
+            d_to_1 = abs(p2_src[0] - p1_dst[0]) + abs(p2_src[1] - p1_dst[1])
+            d_to_2 = abs(p2_src[0] - p2_dst[0]) + abs(p2_src[1] - p2_dst[1])
+            if d_to_1 <= d_to_2:
+                first_drop = (p1_dst[0], p1_dst[1], f"Drop {p1.get('target_surge_bay', 'Surge 1')}")
+                second_drop = (p2_dst[0], p2_dst[1], f"Drop {p2.get('target_surge_bay', 'Surge 2')}")
+            else:
+                first_drop = (p2_dst[0], p2_dst[1], f"Drop {p2.get('target_surge_bay', 'Surge 2')}")
+                second_drop = (p1_dst[0], p1_dst[1], f"Drop {p1.get('target_surge_bay', 'Surge 1')}")
 
             stops = [
                 (home_rc[0], home_rc[1], "Forklift Home"),
                 (p1_src[0], p1_src[1], f"Pick {p1.get('source_bin', 'Shelf 1')}"),
                 (p2_src[0], p2_src[1], f"Pick {p2.get('source_bin', 'Shelf 2')}"),
-                (p2_dst[0], p2_dst[1], f"Drop {p2.get('target_surge_bay', 'Surge')}"),
+                first_drop,
+                second_drop,
                 (home_rc[0], home_rc[1], "Forklift Home"),
             ]
             waypoints, loop_dist, touched = _chain_forklift_segments(grid, stops, shelf_meta=shelf_meta)
@@ -287,16 +298,21 @@ def build_efficient_trip_plan(
     # 2. Schedule Forklift Loops first into staggered conflict-free windows
     window_aisles: dict[int, set[int]] = {}
     window_cells: dict[int, set[tuple[int, int]]] = {}
+    window_inbound_count: dict[int, int] = {}
     scheduled_forklifts: list[dict[str, Any]] = []
 
     for trip in forklift_loops:
         needed = set(trip["aisles_locked"])
+        is_direct = trip.get("trip_type") == "DIRECT_INBOUND_CHAIN"
         slot = 0
         while True:
             used = window_aisles.get(slot, set())
-            if not (needed & used):
+            dock_ok = (not is_direct) or (window_inbound_count.get(slot, 0) < 2)
+            if not (needed & used) and dock_ok:
                 window_aisles.setdefault(slot, set()).update(needed)
                 window_cells.setdefault(slot, set()).update(tuple(rc) for rc in trip.get("cells_used", []))
+                if is_direct:
+                    window_inbound_count[slot] = window_inbound_count.get(slot, 0) + 1
                 break
             slot += 1
         t_copy = dict(trip)
@@ -328,9 +344,10 @@ def build_efficient_trip_plan(
             human_stops.append((rc[0], rc[1], slbl))
         human_stops.append((dsp_rc[0], dsp_rc[1], "DSP Dropoff"))
 
-        waypoints, dist_m, _ = _chain_human_segments(
+        waypoints, dist_m, touched_human = _chain_human_segments(
             grid, human_stops, busy_forklift_cells=busy_fl, shelf_meta=shelf_meta
         )
+        window_cells.setdefault(slot, set()).update(touched_human)
         picker_routes.append(
             {
                 "trip_id": f"PK-{idx:02d}",
@@ -371,7 +388,7 @@ def build_efficient_trip_plan(
         (cooler_door_rc[0], cooler_door_rc[1], ""),
         (dsp_rc[0], dsp_rc[1], ""),
     ]
-    cooler_waypoints, _, _ = _chain_human_segments(grid, cooler_stops)
+    cooler_waypoints, _, _ = _chain_human_segments(grid, cooler_stops, shelf_meta=shelf_meta)
 
     cooler_batches: list[dict[str, Any]] = []
     for b_idx in range(num_batches):

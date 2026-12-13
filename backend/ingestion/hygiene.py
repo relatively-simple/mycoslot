@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 from typing import Any
+import zlib
 import numpy as np
 import pandas as pd
 
@@ -64,7 +65,7 @@ def _parse_bool(val: Any, default: bool = True) -> bool:
 
 def _infer_zone_coords(bin_id: str, idx: int) -> tuple[float, float, int]:
     """Deterministic fallback coordinates on the 100m x 80m floor when x/y are missing."""
-    aisle = (abs(hash(bin_id)) + idx) % 10 + 1
+    aisle = (zlib.crc32(bin_id.encode("utf-8")) + idx) % 10 + 1
     x = 24.0 + aisle * 7.0
     y = 12.0 + ((idx * 17) % 62)
     return float(min(96.0, x)), float(min(74.0, y)), int(aisle)

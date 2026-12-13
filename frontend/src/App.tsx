@@ -59,7 +59,10 @@ export function App() {
       </Suspense>
     );
   }
+  return <WarehouseDashboard />;
+}
 
+function WarehouseDashboard() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem('mycoslot_theme');
     return saved ? saved === 'dark' : true;
@@ -87,7 +90,9 @@ export function App() {
   const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const lastScanIdRef = useRef<number>(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -106,13 +111,21 @@ export function App() {
       openWizardIfIncomplete = false,
       overrideLocationId?: string
     ) => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       setLoading(true);
+      setErrorBanner(null);
       try {
         const effLoc = overrideLocationId || locationId;
         const signalsPayload = overrideSignalIds !== undefined ? overrideSignalIds : activeSignalIds;
         const res = await fetch('/api/plan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             location_id: effLoc,
             weather_profile: weatherProfile,
@@ -122,6 +135,9 @@ export function App() {
             max_rearrangements: maxRearrangements,
           }),
         });
+        if (!res.ok) {
+          throw new Error(`Could not refresh warehouse plan (HTTP ${res.status}).`);
+        }
         const json: WarehousePlanResponse = await res.json();
         setPlan(json);
         lastScanIdRef.current = json.last_scan_id || 0;
@@ -132,12 +148,24 @@ export function App() {
           setShowWizard(true);
         }
         setActiveTrace(null);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to load warehouse plan.');
       } finally {
-        setLoading(false);
+        if (abortRef.current === controller) {
+          setLoading(false);
+        }
       }
     },
     [locationId, weatherProfile, activeSignalIds, festivalPromo, operationalNote, maxRearrangements]
   );
+
+  const fetchPlanRef = useRef(fetchPlan);
+  useEffect(() => {
+    fetchPlanRef.current = fetchPlan;
+  }, [fetchPlan]);
 
   useEffect(() => {
     fetch('/api/locations')
@@ -150,23 +178,24 @@ export function App() {
     fetchPlan(undefined, true);
   }, [locationId, weatherProfile, festivalPromo, maxRearrangements]);
 
-  // Live 2.5s sync polling for smartphone QR scans saved in SQLite
+  // Visibility-aware 2.5s sync polling for smartphone QR scans saved in SQLite
   useEffect(() => {
     const timer = setInterval(async () => {
+      if (document.hidden) return;
       try {
         const res = await fetch('/api/qr/recent?limit=1');
         if (!res.ok) return;
         const d = await res.json();
         if (typeof d.last_scan_id === 'number' && d.last_scan_id > lastScanIdRef.current) {
           lastScanIdRef.current = d.last_scan_id;
-          fetchPlan();
+          fetchPlanRef.current();
         }
       } catch {
         // Ignore transient poll errors
       }
     }, 2500);
     return () => clearInterval(timer);
-  }, [fetchPlan]);
+  }, []);
 
   function handleToggleSignal(sigId: string) {
     const current = activeSignalIds ?? plan?.news_feed.active_signal_ids ?? [];
@@ -191,6 +220,7 @@ export function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     setLoading(true);
+    setErrorBanner(null);
     try {
       const fd = new FormData();
       fd.append('file', file);
@@ -204,8 +234,14 @@ export function App() {
         method: 'POST',
         body: fd,
       });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || `Upload failed (HTTP ${res.status}).`);
+      }
       setPlan(await res.json());
       setActiveTrace(null);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to upload CSV file.');
     } finally {
       setLoading(false);
     }
@@ -286,14 +322,18 @@ export function App() {
       setActiveTrace(null);
       return;
     }
+    const waypoints =
+      mv.waypoints && mv.waypoints.length >= 2
+        ? mv.waypoints
+        : [
+            { x: mv.from_x, y: mv.from_y, label: isT1 ? 'RCV' : mv.source_bin },
+            { x: mv.target_x, y: mv.target_y, label: mv.target_surge_bay },
+          ];
     setActiveTrace({
       id: traceId,
       title: `${mv.sku_name} → ${mv.target_surge_bay}`,
       color: isT1 ? '#10b981' : '#f59e0b',
-      waypoints: [
-        { x: isT1 ? 2.5 : mv.from_x, y: isT1 ? 17.5 : mv.from_y, label: isT1 ? 'RCV' : mv.source_bin },
-        { x: mv.target_x, y: mv.target_y, label: mv.target_surge_bay },
-      ],
+      waypoints,
     });
   }
 
@@ -511,6 +551,22 @@ export function App() {
             </div>
           </div>
 
+          {errorBanner && (
+            <div className="no-print rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-200 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 font-medium">
+                <ShieldAlert className="h-4 w-4 text-rose-500 shrink-0" />
+                {errorBanner}
+              </span>
+              <button
+                type="button"
+                onClick={() => setErrorBanner(null)}
+                className="text-rose-500 hover:underline font-semibold"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {loading && !plan ? (
             <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-12 flex flex-col items-center justify-center gap-3 shadow-sm">
               <MycoSlotLogo size={42} className="animate-pulse" />
@@ -704,6 +760,8 @@ export function App() {
                     locationId={locationId}
                     weatherProfile={weatherProfile}
                     festivalPromo={festivalPromo}
+                    activeSignalIds={activeSignalIds ?? plan.news_feed.active_signal_ids}
+                    operationalNote={operationalNote}
                     onUploadCsv={handleUploadCsv}
                     onLoadAnnualFlow={handleLoadAnnualFlow}
                     onOpenPhoneModal={() => setShowPhoneModal(true)}

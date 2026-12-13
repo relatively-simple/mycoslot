@@ -202,6 +202,9 @@ def get_layout_templates() -> list[dict[str, Any]]:
     ]
 
 
+_INITIALIZED_DB_PATH: str | None = None
+
+
 def _get_conn() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), timeout=30.0, check_same_thread=False)
@@ -211,8 +214,13 @@ def _get_conn() -> sqlite3.Connection:
     return conn
 
 
-def init_db() -> None:
-    """Create SQLite tables and seed initial warehouse layout & 4,000 SKUs if empty."""
+def init_db(force: bool = False) -> None:
+    """Create SQLite tables, indexes, and seed initial layout & 4,000 SKUs once per DB file."""
+    global _INITIALIZED_DB_PATH
+    db_key = str(DB_PATH)
+    if not force and _INITIALIZED_DB_PATH == db_key and DB_PATH.exists():
+        return
+
     conn = _get_conn()
     try:
         cur = conn.cursor()
@@ -301,6 +309,17 @@ def init_db() -> None:
             )
             """
         )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_kv_state (
+                key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_inv_family_zone ON inventory_items(family, zone)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_scans_sku_time ON scan_events(sku_id, scanned_at)")
 
         # Seed default layout if missing (setup_complete=0 so first-time user sees onramp)
         row = cur.execute("SELECT id FROM warehouse_layouts WHERE id = 1").fetchone()
@@ -357,6 +376,51 @@ def init_db() -> None:
                     """,
                     records,
                 )
+        conn.commit()
+        _INITIALIZED_DB_PATH = db_key
+    finally:
+        conn.close()
+
+
+def get_kv_state(key: str, default: Any = None) -> Any:
+    init_db()
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT value_json FROM app_kv_state WHERE key = ?", (key,)).fetchone()
+        if not row:
+            return default
+        return json.loads(row["value_json"])
+    finally:
+        conn.close()
+
+
+def set_kv_state(key: str, value: Any) -> None:
+    init_db()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn = _get_conn()
+    try:
+        conn.execute(
+            """
+            INSERT INTO app_kv_state (key, value_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+            """,
+            (key, json.dumps(value), now_iso),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def clear_kv_state(*keys: str) -> None:
+    init_db()
+    conn = _get_conn()
+    try:
+        if keys:
+            placeholders = ",".join("?" for _ in keys)
+            conn.execute(f"DELETE FROM app_kv_state WHERE key IN ({placeholders})", tuple(keys))
+        else:
+            conn.execute("DELETE FROM app_kv_state")
         conn.commit()
     finally:
         conn.close()
@@ -661,10 +725,11 @@ def reset_full_setup() -> dict[str, Any]:
         conn.execute("DELETE FROM recommendations")
         conn.execute("DELETE FROM scan_events")
         conn.execute("DELETE FROM inventory_items")
+        conn.execute("DELETE FROM app_kv_state")
         conn.commit()
     finally:
         conn.close()
-    init_db()
+    init_db(force=True)
     return get_active_layout()
 
 
@@ -793,7 +858,7 @@ def reset_inventory_from_parquet() -> None:
         conn.commit()
     finally:
         conn.close()
-    init_db()
+    init_db(force=True)
 
 
 def record_qr_scan(sku_id: str, action: str, qty: int = 12) -> dict[str, Any]:

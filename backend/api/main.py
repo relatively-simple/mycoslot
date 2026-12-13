@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import csv
 import io
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, AsyncIterator, Optional
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -15,9 +16,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.db.database import (
+    clear_kv_state,
     get_active_layout,
     get_catalog_qr_samples,
     get_inventory_summary,
+    get_kv_state,
     get_layout_templates,
     get_recent_scans,
     get_recommendations,
@@ -28,12 +31,13 @@ from backend.db.database import (
     reset_full_setup,
     reset_inventory_from_parquet,
     save_layout,
+    set_kv_state,
     update_recommendation_status,
     upsert_inventory_table_items,
 )
 from backend.ingestion.hygiene import is_annual_flow_csv, parse_and_audit_csv, parse_annual_flow_csv
 from backend.sensing.colombo_live import list_locations, search_locations
-from backend.sensing.live_ai_planner import generate_live_warehouse_plan
+from backend.sensing.live_ai_planner import USD_TO_LKR, generate_live_warehouse_plan
 from backend.sensing.llm_surroundings_agent import get_ai_engine_status, set_gemini_api_key
 from backend.sensing.news_rss_agent import fetch_live_sri_lanka_news
 from backend.simulator.grid_pathfinder import analyze_shelf_access
@@ -44,10 +48,25 @@ DATA_PROCESSED = ROOT_DIR / "data" / "processed"
 SAMPLES_DIR = ROOT_DIR / "data" / "samples"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 
+MAX_UPLOAD_CSV_BYTES = 15 * 1024 * 1024
+_DEFAULT_HYGIENE_STATE: dict[str, Any] = {
+    "filename": None,
+    "hygiene_summary": None,
+    "flow_summary": None,
+}
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    init_db(force=True)
+    yield
+
+
 app = FastAPI(
     title="MycoSlot — AI Warehouse Slotting, Stocking & Trip Optimizer",
-    version="4.0.0",
+    version="4.1.0",
     description="SQLite-backed custom warehouse grid, A* dual-graph routing, mobile QR stock tracking, and live surroundings AI.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -57,17 +76,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-ACTIVE_HYGIENE_STATE: dict[str, Any] = {
-    "filename": None,
-    "hygiene_summary": None,
-    "flow_summary": None,
-}
-APPROVAL_LOG: dict[str, dict[str, Any]] = {}
+
+def _get_hygiene_state() -> dict[str, Any]:
+    state = get_kv_state("hygiene_state", default=None)
+    return state if isinstance(state, dict) else dict(_DEFAULT_HYGIENE_STATE)
 
 
-@app.on_event("startup")
-def on_startup() -> None:
-    init_db()
+def _set_hygiene_state(filename: str | None, hygiene_summary: Any, flow_summary: Any) -> None:
+    set_kv_state(
+        "hygiene_state",
+        {"filename": filename, "hygiene_summary": hygiene_summary, "flow_summary": flow_summary},
+    )
 
 
 class LivePlanRequest(BaseModel):
@@ -231,6 +250,7 @@ def api_set_ai_config(req: AIConfigRequest) -> dict[str, Any]:
 
 @app.post("/api/plan")
 def api_plan(req: LivePlanRequest) -> dict[str, Any]:
+    hstate = _get_hygiene_state()
     plan = generate_live_warehouse_plan(
         location_id=req.location_id,
         weather_profile=req.weather_profile,
@@ -246,10 +266,10 @@ def api_plan(req: LivePlanRequest) -> dict[str, Any]:
         c_labor_usd=req.c_labor_usd,
         c_move_usd=req.c_move_usd,
         tau_usd=req.tau_usd,
-        hygiene_summary=ACTIVE_HYGIENE_STATE["hygiene_summary"],
+        hygiene_summary=hstate.get("hygiene_summary"),
     )
-    plan["active_csv_filename"] = ACTIVE_HYGIENE_STATE["filename"]
-    plan["flow_analysis_summary"] = ACTIVE_HYGIENE_STATE["flow_summary"]
+    plan["active_csv_filename"] = hstate.get("filename")
+    plan["flow_analysis_summary"] = hstate.get("flow_summary")
     return plan
 
 
@@ -276,12 +296,20 @@ def api_qr_catalog_codes(limit: int = 16) -> dict[str, Any]:
 
 
 def _apply_csv_bytes(raw_bytes: bytes, filename: str, params: LivePlanRequest) -> dict[str, Any]:
-    if is_annual_flow_csv(raw_bytes):
-        parsed_flow = parse_annual_flow_csv(raw_bytes, filename=filename)
+    if not raw_bytes or not raw_bytes.strip():
+        raise HTTPException(status_code=400, detail="Uploaded CSV file is empty.")
+    try:
+        annual_flow = is_annual_flow_csv(raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid CSV file: {exc}") from exc
+
+    if annual_flow:
+        try:
+            parsed_flow = parse_annual_flow_csv(raw_bytes, filename=filename)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not parse annual flow CSV: {exc}") from exc
         replace_inventory_with_flow_items(parsed_flow["items"])
-        ACTIVE_HYGIENE_STATE["filename"] = filename
-        ACTIVE_HYGIENE_STATE["hygiene_summary"] = None
-        ACTIVE_HYGIENE_STATE["flow_summary"] = parsed_flow["flow_summary"]
+        _set_hygiene_state(filename, None, parsed_flow["flow_summary"])
         plan = generate_live_warehouse_plan(
             location_id=params.location_id,
             weather_profile=params.weather_profile,
@@ -303,7 +331,12 @@ def _apply_csv_bytes(raw_bytes: bytes, filename: str, params: LivePlanRequest) -
         plan["flow_analysis_summary"] = parsed_flow["flow_summary"]
         return plan
 
-    report = parse_and_audit_csv(raw_bytes)
+    try:
+        report = parse_and_audit_csv(raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid warehouse CSV format: {exc}") from exc
+    if report.total_rows == 0:
+        raise HTTPException(status_code=400, detail="Uploaded CSV contains no valid data rows.")
     hygiene_summary = {
         "filename": filename,
         "total_rows": report.total_rows,
@@ -315,9 +348,7 @@ def _apply_csv_bytes(raw_bytes: bytes, filename: str, params: LivePlanRequest) -
         "overall_scan_noise_rate": report.overall_scan_noise_rate,
         "issues": [i.model_dump() for i in report.issues[:25]],
     }
-    ACTIVE_HYGIENE_STATE["filename"] = filename
-    ACTIVE_HYGIENE_STATE["hygiene_summary"] = hygiene_summary
-    ACTIVE_HYGIENE_STATE["flow_summary"] = None
+    _set_hygiene_state(filename, hygiene_summary, None)
     overlay_csv_into_db([r.model_dump() for r in report.normalized_rows])
 
     plan = generate_live_warehouse_plan(
@@ -350,7 +381,9 @@ async def api_upload_csv(
     festival_promo_active: bool = False,
     max_rearrangements: int = 8,
 ) -> dict[str, Any]:
-    raw_bytes = await file.read()
+    raw_bytes = await file.read(MAX_UPLOAD_CSV_BYTES + 1)
+    if len(raw_bytes) > MAX_UPLOAD_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="CSV upload exceeds 15 MB limit.")
     params = LivePlanRequest(
         location_id=location_id,
         weather_profile=weather_profile,
@@ -419,12 +452,17 @@ def api_export_purchase_plan_csv(
     location_id: str = "colombo_kelaniya",
     weather_profile: str = "live",
     festival_promo_active: bool = False,
+    active_signal_ids: Optional[str] = None,
+    operational_note: str = "",
 ) -> PlainTextResponse:
     """Export the live Demand-Based Box/Case Purchasing Plan as a downloadable CSV."""
+    sig_list = [s.strip() for s in active_signal_ids.split(",") if s.strip()] if active_signal_ids is not None else None
     plan = generate_live_warehouse_plan(
         location_id=location_id,
         weather_profile=weather_profile,
         festival_promo_active=festival_promo_active,
+        active_signal_ids=sig_list,
+        operational_note=operational_note,
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -461,7 +499,7 @@ def api_export_purchase_plan_csv(
                 row["action"],
                 row["recommended_boxes_to_buy"],
                 row["recommended_units_to_buy"],
-                round(float(row["estimated_cost_usd"]) * 300.0),
+                round(float(row["estimated_cost_usd"]) * USD_TO_LKR),
                 row["driver_reason"],
             ]
         )
@@ -474,9 +512,7 @@ def api_export_purchase_plan_csv(
 
 @app.post("/api/reset-inventory")
 def api_reset_inventory(req: LivePlanRequest) -> dict[str, Any]:
-    ACTIVE_HYGIENE_STATE["filename"] = None
-    ACTIVE_HYGIENE_STATE["hygiene_summary"] = None
-    ACTIVE_HYGIENE_STATE["flow_summary"] = None
+    clear_kv_state("hygiene_state")
     reset_inventory_from_parquet()
     return api_plan(req)
 
@@ -484,10 +520,7 @@ def api_reset_inventory(req: LivePlanRequest) -> dict[str, Any]:
 @app.post("/api/setup/reset")
 def api_reset_setup() -> dict[str, Any]:
     """Reset layout, stock, scans, and alerts to fresh first-time onboarding state."""
-    ACTIVE_HYGIENE_STATE["filename"] = None
-    ACTIVE_HYGIENE_STATE["hygiene_summary"] = None
-    ACTIVE_HYGIENE_STATE["flow_summary"] = None
-    APPROVAL_LOG.clear()
+    clear_kv_state()
     reset_full_setup()
     return api_plan(LivePlanRequest(location_id="colombo_kelaniya", weather_profile="live"))
 
@@ -501,7 +534,11 @@ def api_approve_shift(req: ApproveShiftRequest) -> dict[str, Any]:
         "approved_at": datetime.now(timezone.utc).isoformat(),
         "status": "APPROVED_FOR_FLOOR",
     }
-    APPROVAL_LOG[req.shift_id] = rec
+    approvals = get_kv_state("shift_approvals", default={})
+    if not isinstance(approvals, dict):
+        approvals = {}
+    approvals[req.shift_id] = rec
+    set_kv_state("shift_approvals", approvals)
     return rec
 
 

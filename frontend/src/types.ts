@@ -237,6 +237,7 @@ export interface LayoutMove {
   co_pick_group: string;
   predicted_7d_units: number;
   decision: string;
+  waypoints?: TripWaypoint[];
 }
 
 export interface TripWaypoint {
@@ -297,7 +298,7 @@ export interface WarehousePlanResponse {
     cell_size_m: number;
     setup_complete: boolean;
     grid: string[][];
-    shelf_meta?: Record<string, { open_sides?: string[]; access_mode?: string; tier?: string }>;
+    shelf_meta?: Record<string, { open_sides?: string[]; access_mode?: string; layers?: number; tier?: string }>;
     profile?: { forklift_count?: number; worker_count?: number; shift_hours?: number };
     shelf_model?: {
       shelves: Record<string, ShelfCellModel>;

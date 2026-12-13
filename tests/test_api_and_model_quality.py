@@ -72,6 +72,12 @@ def test_api_error_handling_and_security():
     assert secret not in r_get.text
     set_gemini_api_key("")
 
+    # 6. Malformed or empty CSV upload returns clean 400 Bad Request (never 500)
+    r_empty_csv = client.post("/api/upload-csv", files={"file": ("empty.csv", b"", "text/csv")})
+    assert r_empty_csv.status_code == 400
+    r_bad_csv = client.post("/api/upload-csv", files={"file": ("bad.csv", b"col1\n", "text/csv")})
+    assert r_bad_csv.status_code == 400
+
 
 def test_all_weather_profiles_and_locations():
     client = TestClient(app)

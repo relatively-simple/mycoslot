@@ -118,3 +118,40 @@ def test_cold_start_custom_sku_uses_algorithmic_ewma_with_warning():
     assert len(ewma_items) >= 1
 
     reset_inventory_from_parquet()
+
+
+def test_news_factor_constants_trigger_surroundings_adjustments():
+    from backend.sensing.llm_surroundings_agent import analyze_surroundings_hybrid
+    from backend.sensing.news_rss_agent import FACTOR_HEALTH_DENGUE_ALERT, FACTOR_SUPPLY_PORT_DELAY
+
+    out = analyze_surroundings_hybrid(
+        weather_summary={"total_rain_mm": 12.0, "avg_max_temp_c": 29.0},
+        horizon_analysis={"forward_wet_days_count": 2, "forward_hot_days_count": 0, "avg_forward_temp_c": 29.0, "forward_rain_total_mm": 15.0, "regime_label": "NEUTRAL"},
+        news_signals=[
+            {"factor_type": FACTOR_SUPPLY_PORT_DELAY, "headline": "Colombo Port container delay"},
+            {"factor_type": FACTOR_HEALTH_DENGUE_ALERT, "headline": "MOH dengue risk bulletin"},
+        ],
+        family_forecasts={},
+        top_skus=[],
+    )
+    fams = {a["family"]: a["action"] for a in out["intake_adjustments"]}
+    assert fams.get("DRY_RATIONS") == "INCREASE_ORDER"
+    assert fams.get("MOSQUITO_CARE") == "INCREASE_ORDER"
+
+
+def test_paired_aisle_sweep_visits_both_drop_stops_and_unique_surge_bays():
+    plan = generate_live_warehouse_plan(
+        location_id="colombo_kelaniya",
+        weather_profile="approaching_monsoon",
+        max_rearrangements=10,
+    )
+    all_moves = plan["layout_plan"]["tier1_inbound"] + plan["layout_plan"]["tier2_pulls"]
+    assigned_bays = [m["target_surge_bay"] for m in all_moves]
+    assert len(assigned_bays) == len(set(assigned_bays)), "Surge bay slot collision detected!"
+    for mv in all_moves:
+        assert len(mv.get("waypoints", [])) >= 2, f"Move {mv['sku_id']} missing A* waypoints"
+
+    for loop in plan["trip_plan"]["forklift_loops"]:
+        if loop["trip_type"] == "PAIRED_AISLE_SWEEP":
+            drop_labels = [w["label"] for w in loop["waypoints"] if w["label"].startswith("Drop ")]
+            assert len(drop_labels) == 2, f"PAIRED_AISLE_SWEEP missing second drop stop: {drop_labels}"

@@ -8,6 +8,7 @@ paths, and auto-calculates Fast-Selling Products & Expected Stock to Buy.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import math
 from typing import Any
@@ -22,14 +23,23 @@ from backend.db.database import (
 from backend.ingestion.hygiene import compute_c_error
 from backend.sensing.colombo_live import fetch_location_weather
 from backend.sensing.forecaster import (
+    DEFAULT_FAMILY_LAGS,
     FAMILY_CODES,
     forecast_cold_start_sku,
     predict_live_family_forecasts,
 )
 from backend.sensing.llm_surroundings_agent import FAMILY_FRIENDLY, analyze_surroundings_hybrid
-from backend.sensing.news_rss_agent import fetch_live_sri_lanka_news
+from backend.sensing.news_rss_agent import FACTOR_MONSOON_ONSET, fetch_live_sri_lanka_news
 from backend.sensing.shock_agent import parse_shock_text
-from backend.simulator.grid_pathfinder import extract_layout_features, find_forklift_path, rc_to_xy
+from backend.simulator.grid import RCV_COORDS
+from backend.simulator.grid_pathfinder import (
+    DIR_DELTAS,
+    extract_layout_features,
+    find_forklift_path,
+    rc_to_xy,
+    reverse_walkable_distances_m,
+    xy_to_rc,
+)
 from backend.simulator.routing import WALK_SPEED_MPS
 from backend.solver.metabolic_milp import CandidateSKU, solve_metabolic_gate
 from backend.solver.perishable_fefo import evaluate_perishables_and_reorders
@@ -114,26 +124,30 @@ def generate_live_warehouse_plan(
     surge_shelves = grid_feats["surge_shelf_rcs"]
     back_shelves = grid_feats["back_shelf_rcs"] or surge_shelves
     cold_shelves = grid_feats["cold_storage_rcs"] or [(4, 4)]
+    rcv_rc = grid_feats["dock_in_rcs"][0] if grid_feats["dock_in_rcs"] else xy_to_rc(*RCV_COORDS)
     dsp_rc = grid_feats["dock_out_rcs"][0]
 
-    # 2. Fetch 14-day weather + forward-horizon persistence analysis
-    wx = fetch_location_weather(
-        location_id=eff_location,
-        weather_profile=weather_profile,
-        rain_override_mm=rain_override_mm,
-        temp_override_c=temp_override_c,
-    )
-    horizon_analysis = wx["horizon_analysis"]
+    # 2 & 3. Concurrently fetch 14-day weather and live Sri Lankan RSS news signals
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        wx_fut = pool.submit(
+            fetch_location_weather,
+            location_id=eff_location,
+            weather_profile=weather_profile,
+            rain_override_mm=rain_override_mm,
+            temp_override_c=temp_override_c,
+        )
+        news_fut = pool.submit(fetch_live_sri_lanka_news)
+        wx = wx_fut.result()
+        news_feed = news_fut.result()
 
-    # 3. Fetch live Sri Lankan RSS news signals
-    news_feed = fetch_live_sri_lanka_news()
+    horizon_analysis = wx["horizon_analysis"]
     all_signals = news_feed["signals"]
     if active_signal_ids is None:
         active_news = [s for s in all_signals if s.get("active_by_default", False)]
         if horizon_analysis["regime_label"] in {"APPROACHING_WET_SEASON", "SUSTAINED_MONSOON"}:
             active_news = [
                 s for s in all_signals
-                if s.get("active_by_default", False) or s["factor_type"] == "MONSOON_SEASON_ONSET"
+                if s.get("active_by_default", False) or s["factor_type"] == FACTOR_MONSOON_ONSET
             ]
     else:
         id_set = set(active_signal_ids)
@@ -158,7 +172,31 @@ def generate_live_warehouse_plan(
         shock_families = parsed.affected_families
         shock_conf = parsed.calibrated_confidence_p
 
-    # 5. Live LightGBM Quantile inference over FORWARD horizon
+    # 5. Load live SQLite inventory first so LightGBM uses real trailing velocity per family
+    sku_records = get_inventory_records()
+    fam_vel_stats: dict[str, list[float]] = {}
+    for rec in sku_records:
+        fam_vel_stats.setdefault(rec["family"], []).append(
+            float(rec["base_daily_demand"]) + float(rec.get("scanned_out_today", 0)) * 0.5
+        )
+    live_family_lags: dict[str, dict[str, float]] = {}
+    for fam, defaults in DEFAULT_FAMILY_LAGS.items():
+        vels = fam_vel_stats.get(fam)
+        if vels:
+            mean_vel = max(1.0, float(np.mean(vels)))
+            # Scale LightGBM's category lags smoothly using live SQLite / uploaded CSV velocity ratio
+            scale = max(0.55, min(2.2, mean_vel / 30.0))
+            live_family_lags[fam] = {
+                "lag_1": round(defaults["lag_1"] * scale, 1),
+                "lag_7": round(defaults["lag_7"] * scale, 1),
+                "lag_14": round(defaults["lag_14"] * scale, 1),
+                "roll_mean_7": round(defaults["roll_mean_7"] * scale, 1),
+                "roll_std_14": round(defaults["roll_std_14"] * scale, 1),
+            }
+        else:
+            live_family_lags[fam] = defaults
+
+    # Live LightGBM Quantile inference over FORWARD horizon using SQLite-derived trailing lags
     fam_forecasts = predict_live_family_forecasts(
         daily_weather=wx["daily_forecast"],
         horizon_analysis=horizon_analysis,
@@ -169,10 +207,10 @@ def generate_live_warehouse_plan(
         shock_families=shock_families,
         shock_confidence=shock_conf,
         min_payback_days=min_payback_days,
+        live_family_lags=live_family_lags,
     )
 
-    # 6. Load live SQLite inventory & project SKUs cleanly onto user's painted SHELF / COLD_STORAGE cells
-    sku_records = get_inventory_records()
+    # 6. Project SKUs cleanly onto user's painted SHELF / COLD_STORAGE cells
     quarantined_set: set[str] = set()
     if hygiene_summary:
         quarantined_set = set(hygiene_summary.get("quarantined_skus", []))
@@ -237,9 +275,11 @@ def generate_live_warehouse_plan(
     scored_candidates.sort(key=lambda pair: -pair[0])
     top_pool = [r for _, r in scored_candidates[:40]]
 
-    # Precompute A* distance savings from each candidate shelf to Dispatch vs. Surge Shelf
+    # Precompute A* distance savings using single-pass reverse BFS from Dispatch
     ref_surge_rc = surge_shelves[0] if surge_shelves else dsp_rc
     _, surge_to_dsp_m, _ = find_forklift_path(grid, ref_surge_rc, dsp_rc, shelf_meta=shelf_meta)
+    dsp_dist_map = reverse_walkable_distances_m(grid, dsp_rc)
+    shelf_info_map = shelf_model["shelves"]
 
     candidates: list[CandidateSKU] = []
     for idx, r in enumerate(top_pool):
@@ -249,7 +289,18 @@ def generate_live_warehouse_plan(
         horizon_scale = min(1.5, max(0.8, float(fam_info["sustained_future_days"]) / 6.0))
         pred_waves_w = max(2.0, float(r["base_daily_demand"]) * surge_ratio * 1.15 * horizon_scale)
 
-        _, back_to_dsp_m, _ = find_forklift_path(grid, r["grid_rc"], dsp_rc, shelf_meta=shelf_meta)
+        grc = r["grid_rc"]
+        s_info = shelf_info_map.get(f"{grc[0]},{grc[1]}", {})
+        back_to_dsp_m: float | None = None
+        for side in s_info.get("open_sides", []) or []:
+            dr, dc = DIR_DELTAS.get(side, (0, 0))
+            nbr = (grc[0] + dr, grc[1] + dc)
+            if nbr in dsp_dist_map:
+                cand_m = dsp_dist_map[nbr] + 5.0
+                if back_to_dsp_m is None or cand_m < back_to_dsp_m:
+                    back_to_dsp_m = cand_m
+        if back_to_dsp_m is None:
+            _, back_to_dsp_m, _ = find_forklift_path(grid, grc, dsp_rc, shelf_meta=shelf_meta)
         marginal_m_saved = max(0.0, (2.0 * back_to_dsp_m - 2.0 * surge_to_dsp_m) * 0.62)
         delta_t = round(((marginal_m_saved / WALK_SPEED_MPS) * pred_waves_w) / 3600.0, 4)
 
@@ -292,6 +343,7 @@ def generate_live_warehouse_plan(
         tau=tau_usd,
         c_move_tier2=c_move_usd,
         max_moves_per_shift=max_rearrangements,
+        surge_capacity_bays=max(1, len(surge_shelves)),
     )
 
     # 8. Map approved moves onto user's painted Surge Shelves with Ergonomic Weight & Co-Pick ordering
@@ -329,7 +381,7 @@ def generate_live_warehouse_plan(
     surge_sku_map: dict[str, tuple[float, float]] = {}
 
     for mv in raw_approved:
-        if len(used_surge_indices) >= max(len(surge_shelves), 24):
+        if len(used_surge_indices) >= len(surge_shelves):
             break
         ergo_tier = ERGONOMIC_TIER_BY_FAMILY.get(mv["family"], "STANDARD_MID")
         co_pick = CO_PICK_GROUP_BY_FAMILY.get(mv["family"], "General")
@@ -337,13 +389,26 @@ def generate_live_warehouse_plan(
         tx, ty = rc_to_xy(*bay_rc)
         src = sku_map[mv["sku_id"]]
         fam_info = fam_forecasts[mv["family"]]
+        is_t1 = mv["decision"] == "APPROVED_TIER1_INBOUND"
+        start_rc = rcv_rc if is_t1 else src["grid_rc"]
+        move_pts, _, _ = find_forklift_path(grid, start_rc, bay_rc, shelf_meta=shelf_meta)
+        start_lbl = "RCV Dock" if is_t1 else src["bin_id"]
+        move_waypoints = [
+            {
+                "x": px,
+                "y": py,
+                "label": start_lbl if idx_pt == 0 else (bay_label if idx_pt == len(move_pts) - 1 else ""),
+            }
+            for idx_pt, (px, py) in enumerate(move_pts)
+        ]
 
         enriched = dict(mv)
         enriched["target_surge_bay"] = bay_label
         enriched["target_x"] = tx
         enriched["target_y"] = ty
-        enriched["from_x"] = float(src["x"])
-        enriched["from_y"] = float(src["y"])
+        enriched["from_x"] = float(move_pts[0][0]) if is_t1 and move_pts else float(src["x"])
+        enriched["from_y"] = float(move_pts[0][1]) if is_t1 and move_pts else float(src["y"])
+        enriched["waypoints"] = move_waypoints
         enriched["weather_driver"] = fam_info["driver_reason"]
         enriched["sustained_future_days"] = fam_info["sustained_future_days"]
         enriched["ergonomic_tier"] = ergo_tier
@@ -351,7 +416,7 @@ def generate_live_warehouse_plan(
         enriched["predicted_7d_units"] = round(float(src["base_daily_demand"]) * float(fam_info["surge_ratio"]) * 7.0, 0)
         surge_sku_map[mv["sku_id"]] = (tx, ty)
 
-        if mv["decision"] == "APPROVED_TIER1_INBOUND":
+        if is_t1:
             tier1_inbound.append(enriched)
         else:
             tier2_pulls.append(enriched)
@@ -522,7 +587,8 @@ def generate_live_warehouse_plan(
         po["weather_driver"] = fam_info.get("driver_reason", "Forward demand surge")
         if extra_lead_days > 0:
             po["weather_driver"] += f" (+{extra_lead_days}d port delay buffer)"
-        po["estimated_order_cost_usd"] = round(po["recommended_po_units"] * 3.2, 0)
+        unit_val = float(sku_map.get(po["sku_id"], {}).get("unit_value_usd", 3.2))
+        po["estimated_order_cost_usd"] = round(po["recommended_po_units"] * unit_val, 0)
 
     # 10. Efficient Dual-Graph A* Trip & Cooler-Door Batch Plan on User's Painted Grid
     rng = np.random.default_rng(101)
@@ -643,6 +709,12 @@ def generate_live_warehouse_plan(
         2,
     )
 
+    total_shelves_cnt = max(1, int(shelf_model["summary"]["total_shelves"]))
+    static_racks_preserved_pct = max(
+        50,
+        min(100, round(100.0 * (total_shelves_cnt - len(tier2_pulls)) / total_shelves_cnt)),
+    )
+
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "shift_id": shift_id,
@@ -710,7 +782,7 @@ def generate_live_warehouse_plan(
             "gated_rack_pulls": len(tier2_pulls),
             "total_layout_updates": total_rearrangements,
             "suppressed_transient_count": len(suppressed_transient_skus),
-            "static_racks_preserved_pct": 94,
+            "static_racks_preserved_pct": static_racks_preserved_pct,
             "estimated_3day_net_savings_usd": est_daily_pick_savings_usd,
             "restock_alerts_count": len(perish_res["supplier_po_alerts"]),
             "fefo_expiry_alerts_count": len(perish_res["fefo_rescue_alerts"]),

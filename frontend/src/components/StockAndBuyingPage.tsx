@@ -21,6 +21,8 @@ interface Props {
   locationId: string;
   weatherProfile: string;
   festivalPromo: boolean;
+  activeSignalIds?: string[] | null;
+  operationalNote?: string;
   onUploadCsv: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onLoadAnnualFlow: () => void;
   onOpenPhoneModal: () => void;
@@ -32,6 +34,8 @@ export const StockAndBuyingPage: React.FC<Props> = ({
   locationId,
   weatherProfile,
   festivalPromo,
+  activeSignalIds,
+  operationalNote,
   onUploadCsv,
   onLoadAnnualFlow,
   onOpenPhoneModal,
@@ -56,7 +60,16 @@ export const StockAndBuyingPage: React.FC<Props> = ({
   const totalBoxesToOrder = filteredPurchasePlan.reduce((sum, i) => sum + i.recommended_boxes_to_buy, 0);
   const totalOrderCostUsd = filteredPurchasePlan.reduce((sum, i) => sum + i.estimated_cost_usd, 0);
 
-  const exportPoUrl = `/api/purchase-plan/export?location_id=${encodeURIComponent(locationId)}&weather_profile=${encodeURIComponent(weatherProfile)}&festival_promo_active=${festivalPromo}`;
+  const poParams = new URLSearchParams({
+    location_id: locationId,
+    weather_profile: weatherProfile,
+    festival_promo_active: String(festivalPromo),
+    operational_note: operationalNote || '',
+  });
+  if (activeSignalIds) {
+    poParams.set('active_signal_ids', activeSignalIds.join(','));
+  }
+  const exportPoUrl = `/api/purchase-plan/export?${poParams.toString()}`;
 
   return (
     <div className="space-y-5">

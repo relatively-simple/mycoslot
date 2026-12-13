@@ -248,8 +248,7 @@ def train_and_audit_models(
             cand.fit(
                 X_train_imp,
                 y_train_log,
-                eval_X=X_val_imp,
-                eval_y=y_val_log,
+                eval_set=[(X_val_imp, y_val_log)],
                 callbacks=[lgb.early_stopping(stopping_rounds=30, verbose=False)],
             )
             val_pred = np.maximum(0.0, np.expm1(cand.predict(X_val_imp)))
@@ -291,21 +290,25 @@ def train_and_audit_models(
     q50_t = lgb_test_preds["q50"]
     q85_t = np.maximum(lgb_test_preds["q85"], lgb_test_preds["q50"])
 
-    import shap
+    shap_features: list[dict[str, Any]] = []
+    try:
+        import shap
 
-    explainer = shap.TreeExplainer(lgb_models["q50"])
-    shap_sample = X_test_imp.iloc[: min(300, len(X_test_imp))]
-    shap_vals = explainer.shap_values(shap_sample)
-    mean_abs_shap = np.mean(np.abs(shap_vals), axis=0)
-    total_shap = float(np.sum(mean_abs_shap)) or 1.0
-    shap_features = [
-        {
-            "feature": col,
-            "mean_abs_shap": round(float(val), 4),
-            "share_pct": round(100.0 * float(val) / total_shap, 1),
-        }
-        for col, val in sorted(zip(FEATURE_COLS, mean_abs_shap), key=lambda x: x[1], reverse=True)
-    ]
+        explainer = shap.TreeExplainer(lgb_models["q50"])
+        shap_sample = X_test_imp.iloc[: min(300, len(X_test_imp))]
+        shap_vals = explainer.shap_values(shap_sample)
+        mean_abs_shap = np.mean(np.abs(shap_vals), axis=0)
+        total_shap = float(np.sum(mean_abs_shap)) or 1.0
+        shap_features = [
+            {
+                "feature": col,
+                "mean_abs_shap": round(float(val), 4),
+                "share_pct": round(100.0 * float(val) / total_shap, 1),
+            }
+            for col, val in sorted(zip(FEATURE_COLS, mean_abs_shap), key=lambda x: x[1], reverse=True)
+        ]
+    except ImportError:
+        pass
 
     models_benchmark = []
     for label, preds in [
@@ -431,6 +434,7 @@ def predict_live_family_forecasts(
     shock_confidence: float = 0.0,
     min_payback_days: int = 4,
     models_dir: Path = DEFAULT_MODELS_DIR,
+    live_family_lags: dict[str, dict[str, float]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Run live LightGBM Quantile inference over the FORWARD horizon (Days +1..+13).
 
@@ -469,7 +473,7 @@ def predict_live_family_forecasts(
         is_fest = 1 if festival_active else 0
 
         for fam, fam_code in FAMILY_CODES.items():
-            lags = DEFAULT_FAMILY_LAGS[fam]
+            lags = (live_family_lags or {}).get(fam) or DEFAULT_FAMILY_LAGS[fam]
             rows.append(
                 {
                     "lag_1": lags["lag_1"],
@@ -532,7 +536,8 @@ def predict_live_family_forecasts(
     results: dict[str, dict[str, Any]] = {}
     for fam, acc in fam_accum.items():
         n_d = max(1, acc["days"])
-        base_daily = DEFAULT_FAMILY_LAGS[fam]["roll_mean_7"]
+        fam_lags = (live_family_lags or {}).get(fam) or DEFAULT_FAMILY_LAGS[fam]
+        base_daily = float(fam_lags["roll_mean_7"])
         q20_daily = acc["q20_sum"] / n_d
         q50_daily = acc["q50_sum"] / n_d
         q85_daily = acc["q85_sum"] / n_d

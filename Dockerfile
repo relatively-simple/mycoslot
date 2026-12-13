@@ -20,11 +20,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./backend/
 COPY scripts/ ./scripts/
 COPY data/ ./data/
-COPY run.py README.md ./
+COPY run.py main.py README.md ./
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-# Ensure SQLite database directory is writable for non-root Docker hosts (e.g., Hugging Face Spaces UID 1000)
-RUN chmod -R 777 /app/data
+# Ensure non-root writable permissions for SQLite data directory
+RUN chmod -R 775 /app/data && chown -R 1000:1000 /app/data
 
 EXPOSE 7860
 CMD ["sh", "-c", "python run.py --host 0.0.0.0 --port ${PORT:-7860}"]
