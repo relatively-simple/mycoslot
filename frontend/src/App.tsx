@@ -122,19 +122,40 @@ function WarehouseDashboard() {
       try {
         const effLoc = overrideLocationId || locationId;
         const signalsPayload = overrideSignalIds !== undefined ? overrideSignalIds : activeSignalIds;
-        const res = await fetch('/api/plan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            location_id: effLoc,
-            weather_profile: weatherProfile,
-            active_signal_ids: signalsPayload,
-            festival_promo_active: festivalPromo,
-            operational_note: operationalNote,
-            max_rearrangements: maxRearrangements,
-          }),
+        const payloadBody = JSON.stringify({
+          location_id: effLoc,
+          weather_profile: weatherProfile,
+          active_signal_ids: signalsPayload,
+          festival_promo_active: festivalPromo,
+          operational_note: operationalNote,
+          max_rearrangements: maxRearrangements,
         });
+
+        let res: Response;
+        try {
+          res = await fetch('/api/plan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: payloadBody,
+          });
+        } catch (netErr) {
+          if (netErr instanceof DOMException && netErr.name === 'AbortError') {
+            throw netErr;
+          }
+          // Retry once on transient keep-alive/connection reset before surfacing an error
+          await new Promise((r) => setTimeout(r, 350));
+          if (controller.signal.aborted) {
+            return;
+          }
+          res = await fetch('/api/plan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: payloadBody,
+          });
+        }
+
         if (!res.ok) {
           throw new Error(`Could not refresh warehouse plan (HTTP ${res.status}).`);
         }
@@ -474,6 +495,40 @@ function WarehouseDashboard() {
               Edit Layout
             </button>
 
+            {/* Compact Reset Setup button on tablet/mobile widths where left sidebar bottom section is collapsed */}
+            <div className="lg:hidden">
+              {!confirmReset ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  aria-label="Reset Setup"
+                  title="Reset Setup to Slide 1"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:border-rose-500/40 hover:text-rose-500"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Reset</span>
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px]">
+                  <button
+                    type="button"
+                    disabled={resetting}
+                    onClick={handleResetSetup}
+                    className="rounded bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    {resetting ? '...' : 'Reset Slide 1'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="px-1.5 py-0.5 text-zinc-600 dark:text-zinc-300"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setShowPhoneModal(true)}
@@ -557,13 +612,22 @@ function WarehouseDashboard() {
                 <ShieldAlert className="h-4 w-4 text-rose-500 shrink-0" />
                 {errorBanner}
               </span>
-              <button
-                type="button"
-                onClick={() => setErrorBanner(null)}
-                className="text-rose-500 hover:underline font-semibold"
-              >
-                Dismiss
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => fetchPlan(undefined, true)}
+                  className="rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setErrorBanner(null)}
+                  className="text-rose-500 hover:underline font-semibold"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           )}
 

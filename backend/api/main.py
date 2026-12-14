@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator, Optional
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -94,6 +95,8 @@ app = FastAPI(
     description="SQLite-backed custom warehouse grid, A* dual-graph routing, mobile QR stock tracking, and live surroundings AI.",
     lifespan=lifespan,
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.add_middleware(
     CORSMiddleware,
